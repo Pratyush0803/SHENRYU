@@ -41,7 +41,7 @@ class AppUpdater(
     }
 
     @Serializable
-    private data class GithubAsset(
+    internal data class GithubAsset(
         val name: String = "",
         @SerialName("browser_download_url") val browserDownloadUrl: String = "",
         val size: Long = 0L,
@@ -229,21 +229,8 @@ class AppUpdater(
         )
     }
 
-    private fun selectApkAsset(assets: List<GithubAsset>): GithubAsset? {
-        val apks = assets.filter {
-            it.name.endsWith(".apk", ignoreCase = true) &&
-                !it.name.contains("androidTest", ignoreCase = true)
-        }
-        if (apks.isEmpty()) return null
-        val abis = Build.SUPPORTED_ABIS.orEmpty()
-        return apks.firstOrNull { asset ->
-            asset.name.contains("universal", ignoreCase = true)
-        } ?: apks.firstOrNull { asset ->
-            abis.any { abi -> asset.name.contains(abi, ignoreCase = true) }
-        } ?: apks.firstOrNull { asset ->
-            asset.name.contains("release", ignoreCase = true)
-        } ?: apks.first()
-    }
+    private fun selectApkAsset(assets: List<GithubAsset>): GithubAsset? =
+        selectApkAsset(assets, Build.SUPPORTED_ABIS?.toList().orEmpty())
 
     private fun releaseTagUrl(versionName: String): String {
         val repo = BuildConfig.GITHUB_REPO
@@ -316,6 +303,28 @@ class AppUpdater(
                 ?.trim()
                 ?.ifBlank { DEFAULT_CHANGELOG }
                 ?: DEFAULT_CHANGELOG
+        }
+
+        internal fun selectApkAsset(
+            assets: List<GithubAsset>,
+            supportedAbis: List<String>,
+        ): GithubAsset? {
+            val apks = assets.filter {
+                it.name.endsWith(".apk", ignoreCase = true) &&
+                    !it.name.contains("androidTest", ignoreCase = true)
+            }
+            if (apks.isEmpty()) return null
+
+            for (abi in supportedAbis) {
+                val pattern = Regex("(?i)(?:^|[^a-z0-9])${Regex.escape(abi)}(?:$|[^a-z0-9_])")
+                apks.firstOrNull { asset -> pattern.containsMatchIn(asset.name) }?.let { return it }
+            }
+
+            return apks.firstOrNull { asset ->
+                asset.name.contains("universal", ignoreCase = true)
+            } ?: apks.firstOrNull { asset ->
+                asset.name.contains("release", ignoreCase = true)
+            } ?: apks.first()
         }
 
         private const val DEFAULT_CHANGELOG =

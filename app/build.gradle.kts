@@ -56,6 +56,14 @@ android {
             }
         }
     }
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            isUniversalApk = true
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -63,6 +71,26 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+}
+
+val abiVersionCodes = mapOf(
+    "armeabi-v7a" to 1,
+    "arm64-v8a" to 2,
+    "x86" to 3,
+    "x86_64" to 4,
+)
+
+androidComponents {
+    onVariants { variant ->
+        val baseCode = android.defaultConfig.versionCode ?: 1
+        variant.outputs.forEach { output ->
+            val abiName = output.filters
+                .find { it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI }
+                ?.identifier
+            val offset = abiName?.let { abiVersionCodes[it] } ?: 0
+            output.versionCode.set(baseCode * 10 + offset)
+        }
     }
 }
 

@@ -47,6 +47,56 @@ class Phase8And9VerificationTest {
     }
 
     @Test
+    fun `AppUpdater selects matching ABI APK before universal fallback`() {
+        val releaseAssets = listOf(
+            AppUpdater.GithubAsset("app-universal-release.apk", "https://example.com/universal.apk", 15_000_000),
+            AppUpdater.GithubAsset("app-armeabi-v7a-release.apk", "https://example.com/v7a.apk", 10_000_000),
+            AppUpdater.GithubAsset("app-arm64-v8a-release.apk", "https://example.com/arm64.apk", 11_000_000),
+            AppUpdater.GithubAsset("app-x86_64-release.apk", "https://example.com/x86_64.apk", 12_000_000),
+            AppUpdater.GithubAsset("app-x86-release.apk", "https://example.com/x86.apk", 11_500_000),
+            AppUpdater.GithubAsset("app-debug-androidTest.apk", "https://example.com/test.apk", 1_000_000),
+        )
+
+        assertEquals(
+            "app-arm64-v8a-release.apk",
+            AppUpdater.selectApkAsset(releaseAssets, listOf("arm64-v8a", "armeabi-v7a"))?.name,
+        )
+        assertEquals(
+            "app-x86-release.apk",
+            AppUpdater.selectApkAsset(releaseAssets, listOf("x86"))?.name,
+        )
+        assertEquals(
+            "app-universal-release.apk",
+            AppUpdater.selectApkAsset(releaseAssets, listOf("mips64"))?.name,
+        )
+        assertEquals(
+            "app-universal-release.apk",
+            AppUpdater.selectApkAsset(releaseAssets, emptyList())?.name,
+        )
+    }
+
+    @Test
+    fun `AppUpdater falls back to release APK and first APK when universal is missing`() {
+        val withoutUniversal = listOf(
+            AppUpdater.GithubAsset("app-debug-androidTest.apk", "https://example.com/test.apk"),
+            AppUpdater.GithubAsset("app-debug.apk", "https://example.com/debug.apk"),
+            AppUpdater.GithubAsset("app-release.apk", "https://example.com/release.apk"),
+        )
+        assertEquals(
+            "app-release.apk",
+            AppUpdater.selectApkAsset(withoutUniversal, listOf("arm64-v8a"))?.name,
+        )
+
+        val onlyOtherApk = listOf(
+            AppUpdater.GithubAsset("shenryu-custom.apk", "https://example.com/custom.apk"),
+        )
+        assertEquals(
+            "shenryu-custom.apk",
+            AppUpdater.selectApkAsset(onlyOtherApk, emptyList())?.name,
+        )
+    }
+
+    @Test
     fun `AnilistConstants produces 3 ordered seasons around current`() {
         val seasons = AnilistConstants.currentSeasons()
         assertEquals(3, seasons.size)
