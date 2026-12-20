@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.SHENRYU" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/splash_bg_light</item>
+        <item name="android:colorBackground">@color/parchment_cream</item>
+        <item name="android:colorPrimary">@color/antique_gold</item>
+        <item name="android:colorAccent">@color/dragon_gold</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="Theme.SHENRYU.Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/obsidian_ink_deep</item>
+        <item name="android:colorBackground">@color/obsidian_ink</item>
+        <item name="android:colorPrimary">@color/dragon_gold</item>
+        <item name="android:colorAccent">@color/dragon_gold</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.SHENRYU.System" parent="Theme.SHENRYU" />
+</resources>

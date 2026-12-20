@@ -1,0 +1,30 @@
+# Add project specific R8 rules here.
+# AGP will combine all keep rule files in src/main/keepRules to pass to R8
+#
+# For more details, see
+#   https://d.android.com/r/tools/r8/keep-rules
+
+# Extension APK compatibility shims (Mihon / Aniyomi / Tachiyomi APIs loaded dynamically)
+-keep class eu.kanade.tachiyomi.** { *; }
+-keep interface eu.kanade.tachiyomi.** { *; }
+-keep class tachiyomi.** { *; }
+-keep class aniyomi.** { *; }
+-keep class mihon.** { *; }
+-keep class uy.kohesive.injekt.** { *; }
+-keep class rx.** { *; }
+-dontwarn eu.kanade.tachiyomi.**
+-dontwarn uy.kohesive.injekt.**
+-dontwarn rx.**
+
+# App BuildConfig, DI, and kotlinx.serialization models (including GitHub release updater & backup)
+-keep class app.shenryu.BuildConfig { *; }
+-keepattributes *Annotation*, InnerClasses, Signature
+-keep,includedescriptorclasses class app.shenryu.data.** { *; }
+-keepclassmembers class app.shenryu.data.** {
+    *** Companion;
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclassmembers class kotlinx.serialization.** {
+    *** Companion;
+    kotlinx.serialization.KSerializer serializer(...);
+}

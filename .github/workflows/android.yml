@@ -1,0 +1,150 @@
+name: Android CI & Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Restore private branding assets or generate build placeholders
+        shell: bash
+        run: |
+          if [ -n "${{ secrets.BRANDING_ASSETS_TOKEN }}" ]; then
+            curl -fsSL \
+              -H "Authorization: Bearer ${{ secrets.BRANDING_ASSETS_TOKEN }}" \
+              -H "Accept: application/vnd.github.raw+json" \
+              "https://api.github.com/repos/Pratyush0803/SHENRYU_ASSETS/contents/shenryu_branding_assets.zip" \
+              -o /tmp/branding_assets.zip
+            unzip -o /tmp/branding_assets.zip -d app/src/main/
+            rm -f /tmp/branding_assets.zip
+          elif [ -n "${{ secrets.BRANDING_ASSETS_URL }}" ]; then
+            curl -fsSL "${{ secrets.BRANDING_ASSETS_URL }}" -o /tmp/branding_assets.zip
+            unzip -o /tmp/branding_assets.zip -d app/src/main/
+            rm -f /tmp/branding_assets.zip
+          elif [ -n "${{ secrets.BRANDING_ASSETS_B64 }}" ]; then
+            echo "${{ secrets.BRANDING_ASSETS_B64 }}" | base64 -d > /tmp/branding_assets.zip
+            unzip -o /tmp/branding_assets.zip -d app/src/main/
+            rm -f /tmp/branding_assets.zip
+          else
+            python3 - <<'PY'
+          import os, struct, zlib
+          def write_png(path, w=64, h=64, rgba=(212, 168, 75, 255)):
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              def chunk(tag, data):
+                  return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+              raw = b''.join(b'\x00' + bytes(rgba) * w for _ in range(h))
+              ihdr = struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)
+              png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+              with open(path, 'wb') as f:
+                  f.write(png)
+          for p in [
+              'app/src/main/res/drawable-nodpi/ic_launcher_artwork.png',
+              'app/src/main/res/drawable-nodpi/ic_launcher_artwork_dark.png',
+              'app/src/main/res/drawable-nodpi/ic_splash_dark.png',
+              'app/src/main/res/drawable-nodpi/ic_splash_light.png',
+          ]:
+              write_png(p)
+          for d in ['ldpi', 'mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']:
+              for name in [
+                  'ic_launcher.png',
+                  'ic_launcher_round.png',
+                  'ic_launcher_dark.png',
+                  'ic_launcher_dark_round.png',
+                  'ic_launcher_system.png',
+                  'ic_launcher_system_round.png',
+              ]:
+                  write_png(f'app/src/main/res/mipmap-{d}/{name}')
+          PY
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Unit Tests
+        env:
+          ANILIST_CLIENT_ID: ${{ secrets.ANILIST_CLIENT_ID || '0000' }}
+          MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID || '0000' }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: ./gradlew :app:testDebugUnitTest
+
+      - name: Build Debug APK
+        env:
+          ANILIST_CLIENT_ID: ${{ secrets.ANILIST_CLIENT_ID || '0000' }}
+          MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID || '0000' }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: ./gradlew :app:assembleDebug
+
+      - name: Build Signed Release APK (on version tag when keystore secret is set)
+        if: startsWith(github.ref, 'refs/tags/v') && secrets.KEYSTORE_B64 != ''
+        env:
+          ANILIST_CLIENT_ID: ${{ secrets.ANILIST_CLIENT_ID || '0000' }}
+          MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID || '0000' }}
+          GITHUB_REPO: ${{ github.repository }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > /tmp/release.jks
+          ./gradlew :app:assembleRelease \
+            -Pandroid.injected.signing.store.file=/tmp/release.jks \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          rm -f /tmp/release.jks
+
+      - name: Upload Build APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shenryu-apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/release/*.apk
+
+      - name: Extract release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          python3 - <<'PY' > /tmp/release_notes.md || true
+          import os, re
+          tag = os.environ.get("GITHUB_REF_NAME", "").lstrip("vV")
+          if os.path.exists("CHANGELOG.md"):
+              text = open("CHANGELOG.md", encoding="utf-8").read()
+              parts = re.split(r'(?m)^##\s+', text)[1:]
+              for p in parts:
+                  header, _, body = p.partition("\n")
+                  if tag and (f"[{tag}]" in header or f"[v{tag}]" in header or header.strip().startswith(tag)):
+                      print(body.strip())
+                      break
+              else:
+                  if parts:
+                      print(parts[0].partition("\n")[2].strip())
+          PY
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: /tmp/release_notes.md
+          generate_release_notes: true
+          files: |
+            app/build/outputs/apk/*/*.apk
