@@ -94,22 +94,27 @@ jobs:
         run: ./gradlew :app:assembleDebug
 
       - name: Build Signed Release APK (on version tag when keystore secret is set)
-        if: startsWith(github.ref, 'refs/tags/v') && secrets.KEYSTORE_B64 != ''
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           ANILIST_CLIENT_ID: ${{ secrets.ANILIST_CLIENT_ID || '0000' }}
           MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID || '0000' }}
           GITHUB_REPO: ${{ github.repository }}
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > /tmp/release.jks
-          ./gradlew :app:assembleRelease \
-            -Pandroid.injected.signing.store.file=/tmp/release.jks \
-            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
-            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-          rm -f /tmp/release.jks
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > /tmp/release.jks
+            ./gradlew :app:assembleRelease \
+              -Pandroid.injected.signing.store.file=/tmp/release.jks \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            rm -f /tmp/release.jks
+          else
+            echo "KEYSTORE_B64 is unset; skipping signed release APK build."
+          fi
 
       - name: Upload Build APK Artifact
         uses: actions/upload-artifact@v4
