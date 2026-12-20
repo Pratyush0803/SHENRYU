@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -19,6 +20,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +33,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -40,12 +44,15 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
 import androidx.compose.material.icons.automirrored.rounded.NavigateNext
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Brightness4
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +65,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -85,16 +93,20 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.shenryu.core.model.ExtensionImageRequest
 import app.shenryu.core.model.MangaImage
+import app.shenryu.core.storage.AppGeneralSettings
 import app.shenryu.core.storage.CurrentReaderSettings
 import app.shenryu.core.storage.CurrentReaderSettings.Directions
 import app.shenryu.core.storage.CurrentReaderSettings.DualPageModes
 import app.shenryu.core.storage.CurrentReaderSettings.Layouts
+import app.shenryu.core.storage.SettingsStore
+import app.shenryu.ui.theme.LocalTitleLanguage
 import app.shenryu.ui.theme.SHENRYUTheme
 import app.shenryu.ui.theme.shenryuColors
 import coil3.compose.AsyncImage
@@ -103,12 +115,14 @@ import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
 import kotlinx.coroutines.launch
+import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import kotlin.math.roundToInt
 
 class MangaReaderActivity : ComponentActivity() {
 
     private val viewModel: MangaReaderViewModel by viewModel()
+    private val settingsStore: SettingsStore by inject()
     private var volumePageHandler: ((Int) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -117,7 +131,8 @@ class MangaReaderActivity : ComponentActivity() {
         viewModel.initFromHandoff()
 
         setContent {
-            SHENRYUTheme(darkTheme = true) {
+            val generalSettings by settingsStore.generalSettings.collectAsStateWithLifecycle(initialValue = AppGeneralSettings())
+            SHENRYUTheme(darkTheme = true, titleLanguage = generalSettings.titleLanguage) {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
                 val global by viewModel.readerSettings.collectAsStateWithLifecycle()
 
@@ -184,6 +199,7 @@ private fun MangaReaderScreen(
     var showHud by remember { mutableStateOf(true) }
     var showChapterMenu by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var dimPage by remember { mutableStateOf(false) }
 
     val settings = state.currentSettings
     val useDual = when (settings.dualPageMode) {
@@ -323,19 +339,35 @@ private fun MangaReaderScreen(
             }
         }
 
+        if (dimPage) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.28f)),
+            )
+        }
+
+        val sumiOverlay = Color(0xEB14120E)
+        val sumiSurface = Color(0xE6231F17)
+        val sumiBorder = Color(0xFF443D32)
+        val creamText = Color(0xFFF3ECE0)
+        val extended = MaterialTheme.shenryuColors
+
         if (!settings.hidePageNumbers && state.images.isNotEmpty()) {
             Surface(
-                color = Color.Black.copy(alpha = 0.65f),
-                shape = MaterialTheme.shapes.small,
+                color = sumiSurface,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, sumiBorder),
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = if (showHud) 128.dp else 16.dp),
+                    .align(Alignment.BottomEnd)
+                    .systemBarsPadding()
+                    .padding(end = 16.dp, bottom = if (showHud) 136.dp else 18.dp),
             ) {
                 Text(
                     text = "${state.currentPage + 1} / ${state.images.size}",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    color = creamText,
+                    style = extended.monoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                 )
             }
         }
@@ -349,20 +381,32 @@ private fun MangaReaderScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .systemBarsPadding(),
+                    .systemBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Top Bar
-                Surface(color = Color.Black.copy(alpha = 0.72f)) {
+                // Top Bar (Stitch Manga Reader — Sumi Dark)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = sumiOverlay,
+                    border = BorderStroke(1.dp, sumiBorder),
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        Surface(
+                            shape = CircleShape,
+                            color = sumiSurface,
+                            border = BorderStroke(1.dp, sumiBorder),
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = creamText, modifier = Modifier.size(20.dp))
+                            }
                         }
                         Box(
                             modifier = Modifier
@@ -371,16 +415,16 @@ private fun MangaReaderScreen(
                         ) {
                             Column {
                                 Text(
-                                    text = state.media?.userPreferredName.orEmpty(),
-                                    color = Color.White,
+                                    text = state.media?.displayTitle(LocalTitleLanguage.current).orEmpty(),
+                                    color = creamText,
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "Ch. ${state.currentChapter?.number ?: ""}${if (global.showSource) " • ${state.sourceName}" else ""}",
-                                    color = Color.White.copy(alpha = 0.78f),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "Ch. ${state.currentChapter?.number ?: ""}${if (global.showSource && state.sourceName.isNotBlank()) " • ${state.sourceName}" else ""}",
+                                    color = extended.dragonGold,
+                                    style = extended.monoStyle.copy(fontSize = 11.sp),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -397,38 +441,156 @@ private fun MangaReaderScreen(
                                 }
                             }
                         }
-                        IconButton(onClick = { showSettingsSheet = true }) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "Reader Settings", tint = Color.White)
+                        Surface(
+                            shape = CircleShape,
+                            color = sumiSurface,
+                            border = BorderStroke(1.dp, sumiBorder),
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            IconButton(onClick = { showSettingsSheet = true }) {
+                                Icon(Icons.Rounded.Tune, contentDescription = "Reader Settings", tint = creamText, modifier = Modifier.size(20.dp))
+                            }
                         }
                     }
                 }
 
-                // Bottom Bar
-                Surface(color = Color.Black.copy(alpha = 0.72f)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                // Bottom Floating Dock (Stitch Manga Reader — Sumi Dark)
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = sumiOverlay,
+                    border = BorderStroke(1.dp, sumiBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        IconButton(
-                            onClick = { viewModel.loadChapter(state.currentChapterIndex - 1) },
-                            enabled = state.currentChapterIndex > 0,
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = "Previous Chapter", tint = Color.White)
+                            Surface(
+                                shape = CircleShape,
+                                color = sumiSurface,
+                                border = BorderStroke(1.dp, sumiBorder),
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                IconButton(
+                                    onClick = { viewModel.loadChapter(state.currentChapterIndex - 1) },
+                                    enabled = state.currentChapterIndex > 0,
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.NavigateBefore,
+                                        contentDescription = "Previous Chapter",
+                                        tint = creamText.copy(alpha = if (state.currentChapterIndex > 0) 1f else 0.35f),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${(state.currentPage + 1).coerceAtMost(state.images.size.coerceAtLeast(1))}",
+                                color = creamText,
+                                style = extended.monoStyle.copy(fontSize = 11.sp),
+                            )
+                            val maxPage = (state.images.size - 1).coerceAtLeast(1)
+                            Slider(
+                                value = state.currentPage.toFloat().coerceIn(0f, maxPage.toFloat()),
+                                onValueChange = { viewModel.onPageChanged(it.roundToInt()) },
+                                valueRange = 0f..maxPage.toFloat(),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = extended.dragonGold,
+                                    activeTrackColor = extended.dragonGold,
+                                    inactiveTrackColor = sumiBorder,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "${state.images.size.coerceAtLeast(1)}",
+                                color = creamText.copy(alpha = 0.7f),
+                                style = extended.monoStyle.copy(fontSize = 11.sp),
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = sumiSurface,
+                                border = BorderStroke(1.dp, sumiBorder),
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                IconButton(
+                                    onClick = { viewModel.loadChapter(state.currentChapterIndex + 1) },
+                                    enabled = state.currentChapterIndex < state.chapters.lastIndex,
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.NavigateNext,
+                                        contentDescription = "Next Chapter",
+                                        tint = creamText.copy(alpha = if (state.currentChapterIndex < state.chapters.lastIndex) 1f else 0.35f),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                         }
-                        val maxPage = (state.images.size - 1).coerceAtLeast(1)
-                        Slider(
-                            value = state.currentPage.toFloat(),
-                            onValueChange = { viewModel.onPageChanged(it.roundToInt()) },
-                            valueRange = 0f..maxPage.toFloat(),
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = { viewModel.loadChapter(state.currentChapterIndex + 1) },
-                            enabled = state.currentChapterIndex < state.chapters.lastIndex,
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = "Next Chapter", tint = Color.White)
+                            ReaderQuickPill(
+                                label = "RTL",
+                                selected = settings.layout != Layouts.CONTINUOUS && settings.direction == Directions.RIGHT_TO_LEFT,
+                                bgColor = sumiSurface,
+                                borderColor = sumiBorder,
+                                textColor = creamText,
+                                onClick = {
+                                    viewModel.updateCurrentSettings {
+                                        it.copy(layout = Layouts.PAGED, direction = Directions.RIGHT_TO_LEFT)
+                                    }
+                                },
+                            )
+                            ReaderQuickPill(
+                                label = "LTR",
+                                selected = settings.layout != Layouts.CONTINUOUS && settings.direction == Directions.LEFT_TO_RIGHT,
+                                bgColor = sumiSurface,
+                                borderColor = sumiBorder,
+                                textColor = creamText,
+                                onClick = {
+                                    viewModel.updateCurrentSettings {
+                                        it.copy(layout = Layouts.PAGED, direction = Directions.LEFT_TO_RIGHT)
+                                    }
+                                },
+                            )
+                            ReaderQuickPill(
+                                label = "Webtoon",
+                                selected = settings.layout == Layouts.CONTINUOUS,
+                                bgColor = sumiSurface,
+                                borderColor = sumiBorder,
+                                textColor = creamText,
+                                onClick = {
+                                    viewModel.updateCurrentSettings {
+                                        it.copy(layout = Layouts.CONTINUOUS, direction = Directions.TOP_TO_BOTTOM)
+                                    }
+                                },
+                            )
+                            ReaderQuickPill(
+                                label = if (settings.padding) "Fit Padded" else "Fit Width",
+                                selected = !settings.padding,
+                                bgColor = sumiSurface,
+                                borderColor = sumiBorder,
+                                textColor = creamText,
+                                onClick = {
+                                    viewModel.updateCurrentSettings { it.copy(padding = !it.padding) }
+                                },
+                            )
+                            ReaderQuickPill(
+                                label = "Dim",
+                                selected = dimPage,
+                                bgColor = sumiSurface,
+                                borderColor = sumiBorder,
+                                textColor = creamText,
+                                onClick = { dimPage = !dimPage },
+                            )
                         }
                     }
                 }
@@ -645,6 +807,31 @@ private fun ReaderQuickSettingsSheet(
             SettingSwitchRow("Allow Rotation", current.rotation) { v -> onUpdate { it.copy(rotation = v) } }
             Spacer(Modifier.height(20.dp))
         }
+    }
+}
+
+@Composable
+private fun ReaderQuickPill(
+    label: String,
+    selected: Boolean,
+    bgColor: Color,
+    borderColor: Color,
+    textColor: Color,
+    onClick: () -> Unit,
+) {
+    val gold = MaterialTheme.shenryuColors.dragonGold
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) gold.copy(alpha = 0.22f) else bgColor,
+        border = BorderStroke(1.dp, if (selected) gold.copy(alpha = 0.68f) else borderColor),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.shenryuColors.monoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+            color = if (selected) gold else textColor,
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+        )
     }
 }
 

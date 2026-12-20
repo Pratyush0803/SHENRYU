@@ -3,21 +3,50 @@ package app.shenryu.core.navigation
 import android.content.Intent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material.icons.rounded.Book
-import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -26,6 +55,7 @@ import app.shenryu.core.ui.ShenryuBottomBar
 import app.shenryu.core.ui.ShenryuNavTab
 import app.shenryu.data.anilist.AnilistConstants
 import app.shenryu.feature.anime.AnimeBrowseScreen
+import app.shenryu.feature.browse.BrowseScreen
 import app.shenryu.feature.calendar.ReleaseCalendarScreen
 import app.shenryu.feature.character.CharacterDetailsScreen
 import app.shenryu.feature.creator.AuthorDetailsScreen
@@ -35,6 +65,7 @@ import app.shenryu.feature.extensions.ExtensionsScreen
 import app.shenryu.feature.home.HomeScreen
 import app.shenryu.feature.imagesearch.ImageSearchScreen
 import app.shenryu.feature.manga.MangaBrowseScreen
+import app.shenryu.feature.more.MoreScreen
 import app.shenryu.feature.novel.NovelReaderActivity
 import app.shenryu.feature.player.VideoPlayerActivity
 import app.shenryu.feature.reader.MangaReaderActivity
@@ -47,8 +78,11 @@ import app.shenryu.feature.settings.ReaderSettingsScreen
 import app.shenryu.feature.settings.SettingsScreen
 import app.shenryu.feature.settings.UiSettingsScreen
 import app.shenryu.feature.sources.SourceBrowseScreen
+import app.shenryu.feature.updates.UpdatesScreen
+import app.shenryu.feature.updates.UpdatesViewModel
 import app.shenryu.feature.userlist.UserListScreen
 import kotlinx.coroutines.launch
+import org.koin.androidx.compose.koinViewModel
 
 @Composable
 fun ShenryuNavHost(
@@ -65,7 +99,7 @@ fun ShenryuNavHost(
     ) {
         composable<ShenryuRoute.MainTabs> {
             MainTabsShell(
-                initialTab = defaultStartUpTab.coerceIn(0, 2),
+                initialTab = defaultStartUpTab.coerceIn(0, 3),
                 onOpenMedia = { media ->
                     navController.navigate(
                         ShenryuRoute.MediaDetails(
@@ -87,6 +121,11 @@ fun ShenryuNavHost(
                     navController.navigate(ShenryuRoute.UserList(uid, name, isAnime))
                 },
                 onOpenSettings = { navController.navigate(ShenryuRoute.Settings) },
+                onOpenUiSettings = { navController.navigate(ShenryuRoute.UiSettingsRoute) },
+                onOpenPlayerSettings = { navController.navigate(ShenryuRoute.PlayerSettingsRoute) },
+                onOpenReaderSettings = { navController.navigate(ShenryuRoute.ReaderSettingsRoute) },
+                onOpenNovelSettings = { navController.navigate(ShenryuRoute.NovelSettingsRoute) },
+                onOpenFaq = { navController.navigate(ShenryuRoute.Faq) },
                 onOpenExtensions = { type -> navController.navigate(ShenryuRoute.Extensions(type)) },
                 onOpenSourceBrowse = { type, idx, query ->
                     navController.navigate(ShenryuRoute.SourceBrowse(type = type, sourceIndex = idx, initialQuery = query))
@@ -105,6 +144,7 @@ fun ShenryuNavHost(
                 onOpenSourceBrowse = { type, idx, query ->
                     navController.navigate(ShenryuRoute.SourceBrowse(type = type, sourceIndex = idx, initialQuery = query))
                 },
+                onOpenImageSearch = { navController.navigate(ShenryuRoute.ImageSearch) },
             )
         }
 
@@ -291,10 +331,15 @@ private fun MainTabsShell(
     onOpenImageSearch: () -> Unit,
     onOpenUserList: (userId: Int, username: String, isAnime: Boolean) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenUiSettings: () -> Unit,
+    onOpenPlayerSettings: () -> Unit,
+    onOpenReaderSettings: () -> Unit,
+    onOpenNovelSettings: () -> Unit,
+    onOpenFaq: () -> Unit,
     onOpenExtensions: (type: String?) -> Unit,
     onOpenSourceBrowse: (type: String, sourceIndex: Int, initialQuery: String) -> Unit,
 ) {
-    val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 3 })
+    val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 4 })
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(initialTab) {
@@ -304,10 +349,14 @@ private fun MainTabsShell(
     }
 
     val tabs = listOf(
-        ShenryuNavTab(0, "Anime", Icons.Rounded.Movie),
-        ShenryuNavTab(1, "Home", Icons.Rounded.Home),
-        ShenryuNavTab(2, "Manga", Icons.Rounded.Book),
+        ShenryuNavTab(0, "Library", Icons.Outlined.CollectionsBookmark, Icons.Rounded.CollectionsBookmark),
+        ShenryuNavTab(1, "Updates", Icons.Outlined.Update, Icons.Rounded.Update),
+        ShenryuNavTab(2, "Browse", Icons.Outlined.Explore, Icons.Rounded.Explore),
+        ShenryuNavTab(3, "More", Icons.Outlined.MoreHoriz, Icons.Rounded.MoreHoriz),
     )
+
+    var browseSubTab by remember { mutableIntStateOf(0) } // 0 = Anime, 1 = Manga
+    val updatesViewModel: UpdatesViewModel = koinViewModel()
 
     Box(modifier = Modifier.fillMaxSize()) {
         HorizontalPager(
@@ -316,39 +365,62 @@ private fun MainTabsShell(
             modifier = Modifier.fillMaxSize(),
         ) { page ->
             when (page) {
-                0 -> AnimeBrowseScreen(
-                    onOpenMedia = onOpenMedia,
-                    onOpenSearch = { onOpenSearch("ANIME", null) },
-                    onOpenGenres = { onOpenGenres("ANIME") },
-                    onOpenCalendar = onOpenCalendar,
-                    onOpenImageSearch = onOpenImageSearch,
-                    onOpenSettings = onOpenSettings,
-                    onOpenExtensions = { onOpenExtensions("ANIME") },
-                    onOpenSourceBrowse = { idx -> onOpenSourceBrowse("ANIME", idx, "") },
-                )
-                1 -> HomeScreen(
+                0 -> HomeScreen(
                     onOpenMedia = onOpenMedia,
                     onOpenUserList = onOpenUserList,
                     onOpenSettings = onOpenSettings,
                     onOpenExtensions = { onOpenExtensions(null) },
-                    onSwitchTab = { target -> scope.launch { pagerState.animateScrollToPage(target) } },
+                    onSwitchTab = { target ->
+                        when (target) {
+                            0 -> {
+                                browseSubTab = 0
+                                scope.launch { pagerState.animateScrollToPage(2) }
+                            }
+                            2 -> {
+                                browseSubTab = 1
+                                scope.launch { pagerState.animateScrollToPage(2) }
+                            }
+                            else -> scope.launch { pagerState.animateScrollToPage(target.coerceIn(0, 3)) }
+                        }
+                    },
                 )
-                else -> MangaBrowseScreen(
+                1 -> UpdatesScreen(
                     onOpenMedia = onOpenMedia,
-                    onOpenSearch = { onOpenSearch("MANGA", null) },
-                    onOpenTopScore = { onOpenSearch("MANGA", AnilistConstants.sortBy[0]) },
-                    onOpenGenres = { onOpenGenres("MANGA") },
+                    viewModel = updatesViewModel,
+                )
+                2 -> BrowseScreen(
+                    initialSubTab = browseSubTab,
+                    onOpenMedia = onOpenMedia,
+                    onOpenSearch = onOpenSearch,
+                    onOpenGenres = onOpenGenres,
+                    onOpenCalendar = onOpenCalendar,
+                    onOpenImageSearch = onOpenImageSearch,
+                    onOpenSourceBrowse = onOpenSourceBrowse,
+                )
+                else -> MoreScreen(
+                    onOpenLibrary = { scope.launch { pagerState.animateScrollToPage(0) } },
+                    onOpenUserList = onOpenUserList,
+                    onOpenExtensions = { onOpenExtensions(null) },
                     onOpenSettings = onOpenSettings,
-                    onOpenExtensions = { onOpenExtensions("MANGA") },
-                    onOpenSourceBrowse = { idx -> onOpenSourceBrowse("MANGA", idx, "") },
+                    onOpenFaq = onOpenFaq,
                 )
             }
         }
 
+        val isUpdatesTab = pagerState.currentPage == 1
         ShenryuBottomBar(
             tabs = tabs,
             selectedIndex = pagerState.currentPage,
             onSelect = { idx -> scope.launch { pagerState.scrollToPage(idx) } },
+            fabIcon = if (isUpdatesTab) Icons.Rounded.Refresh else Icons.Rounded.Search,
+            fabContentDescription = if (isUpdatesTab) "Refresh updates" else "Global search",
+            onFabClick = {
+                if (isUpdatesTab) {
+                    updatesViewModel.refresh(isInitial = false)
+                } else {
+                    onOpenSearch(if (browseSubTab == 1 && pagerState.currentPage == 2) "MANGA" else "ANIME", null)
+                }
+            },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }

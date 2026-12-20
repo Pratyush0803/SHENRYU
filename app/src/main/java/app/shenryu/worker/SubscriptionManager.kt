@@ -1,24 +1,21 @@
 package app.shenryu.worker
 
-import android.annotation.SuppressLint
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import app.shenryu.MainActivity
-import app.shenryu.R
-import app.shenryu.ShenryuApp
-import app.shenryu.core.storage.ShowCacheStore
-import app.shenryu.parsers.base.SourceRegistry
+import app.shenryu.core.storage.SettingsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -38,6 +35,20 @@ data class SubscribedMedia(
 object SubscriptionManager {
     private val timeMinutes = listOf(0L, 5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440)
     private const val WORK_NAME = "shenryu_subscriptions"
+    private const val ONE_TIME_WORK_NAME = "shenryu_subscriptions_now"
+
+    fun intervalLabel(timeIndex: Int): String {
+        val min = timeMinutes.getOrElse(timeIndex) { 120L }
+        return when {
+            min <= 0L -> "Disabled"
+            min < 60L -> "Every ${min} min"
+            min == 60L -> "Every 1 hour"
+            else -> "Every ${min / 60L} hours"
+        }
+    }
+
+    fun availableIntervals(): List<Pair<Int, String>> =
+        timeMinutes.indices.map { idx -> idx to intervalLabel(idx) }
 
     fun schedule(context: Context, timeIndex: Int) {
         val minutes = timeMinutes.getOrElse(timeIndex) { 120L }
@@ -51,6 +62,17 @@ object SubscriptionManager {
             .build()
         wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
     }
+
+    fun checkNow(context: Context) {
+        val req = OneTimeWorkRequestBuilder<SubscriptionWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            ONE_TIME_WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
+            req,
+        )
+    }
 }
 
 class SubscriptionWorker(
@@ -58,63 +80,14 @@ class SubscriptionWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params), KoinComponent {
 
-    private val cacheStore: ShowCacheStore by inject()
-    private val sourceRegistry: SourceRegistry by inject()
+    private val libraryReleaseChecker: LibraryReleaseChecker by inject()
+    private val settingsStore: SettingsStore by inject()
 
-    @SuppressLint("MissingPermission")
     override suspend fun doWork(): Result {
-        val subs = cacheStore.load<MutableMap<Int, SubscribedMedia>>(SUBS_KEY) ?: return Result.success()
-        var changed = false
-        val nm = NotificationManagerCompat.from(applicationContext)
-
-        subs.values.forEach { item ->
-            if (item.isAnime) {
-                val parser = sourceRegistry.getAnimeParser(item.sourceIndex, item.isAdult)
-                val show = parser.loadSavedShowResponse(item.id) ?: return@forEach
-                val ep = runCatching { parser.getLatestEpisode(show.link, show.extra, item.lastLatest) }.getOrNull()
-                    ?: return@forEach
-                val epNum = ep.number.toFloatOrNull() ?: return@forEach
-                subs[item.id] = item.copy(lastLatest = epNum)
-                changed = true
-                postReleaseNotification(nm, item, "Episode ${ep.number}${ep.title?.let { ": $it" } ?: ""} released")
-            } else {
-                val parser = sourceRegistry.getMangaParser(item.sourceIndex, item.isAdult)
-                val show = parser.loadSavedShowResponse(item.id) ?: return@forEach
-                val ch = runCatching { parser.getLatestChapter(show.link, show.extra, item.lastLatest) }.getOrNull()
-                    ?: return@forEach
-                val chNum = ch.number.toFloatOrNull() ?: return@forEach
-                subs[item.id] = item.copy(lastLatest = chNum)
-                changed = true
-                postReleaseNotification(nm, item, "Chapter ${ch.number}${ch.title?.let { ": $it" } ?: ""} released")
-            }
-        }
-        if (changed) cacheStore.save(SUBS_KEY, subs)
+        val general = settingsStore.getGeneralSettings()
+        val postNotifications = general.notifyLibraryUpdates || general.subscriptionCheckingNotifications
+        libraryReleaseChecker.checkAllReleases(postNotifications = postNotifications)
         return Result.success()
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun postReleaseNotification(
-        nm: NotificationManagerCompat,
-        media: SubscribedMedia,
-        body: String,
-    ) {
-        val intent = Intent(applicationContext, MainActivity::class.java)
-            .putExtra("mediaId", media.id)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        val pi = PendingIntent.getActivity(
-            applicationContext,
-            media.id,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification = NotificationCompat.Builder(applicationContext, ShenryuApp.CHANNEL_SUBSCRIPTIONS)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(media.name)
-            .setContentText(body)
-            .setAutoCancel(true)
-            .setContentIntent(pi)
-            .build()
-        runCatching { nm.notify(100 + media.id, notification) }
     }
 
     companion object {
@@ -122,10 +95,23 @@ class SubscriptionWorker(
     }
 }
 
-class AlarmReceiver : BroadcastReceiver() {
+class AlarmReceiver : BroadcastReceiver(), KoinComponent {
+    private val settingsStore: SettingsStore by inject()
+
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
-            SubscriptionManager.schedule(context, 8)
+            val pending = goAsync()
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching {
+                    val general = settingsStore.getGeneralSettings()
+                    if (general.notifyLibraryUpdates || general.subscriptionCheckingNotifications) {
+                        SubscriptionManager.schedule(context, general.subscriptionTimeIndex)
+                    } else {
+                        SubscriptionManager.schedule(context, 0)
+                    }
+                }
+                pending.finish()
+            }
         }
     }
 }

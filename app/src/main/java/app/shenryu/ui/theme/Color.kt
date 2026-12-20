@@ -12,7 +12,7 @@ val AntiqueGold = Color(0xFF926B36)
 val LightPrimary = Color(0xFF845D27)
 val LightOnPrimary = Color(0xFFFFFBF5)
 val LightPrimaryContainer = Color(0xFFF5DCB4)
-val LightOnPrimaryContainer = Color(0xFF2C1D05)
+val LightOnPrimaryContainer = Color(0xFF231F17)
 
 val LightSecondary = Color(0xFF665843)
 val LightOnSecondary = Color(0xFFFFFBF5)
@@ -35,8 +35,8 @@ val LightSurface = ParchmentCream
 val LightOnSurface = SumiInk
 val LightSurfaceVariant = Color(0xFFEADECF)
 val LightOnSurfaceVariant = Color(0xFF534B3E)
-val LightOutline = Color(0xFF7D7160)
-val LightOutlineVariant = Color(0xFFD4C5B1)
+val LightOutline = Color(0xFFD4C5B1)
+val LightOutlineVariant = Color(0xFFE3D7C7)
 val LightSurfaceContainerLowest = Color(0xFFFFFBF5)
 val LightSurfaceContainerLow = Color(0xFFF6EBDC)
 val LightSurfaceContainer = Color(0xFFEFE2D0)
@@ -45,9 +45,9 @@ val LightSurfaceContainerHighest = Color(0xFFDFCEB7)
 
 // Dark scheme ("Sumi Ink & Dragon Gold")
 val DarkPrimary = DragonGold
-val DarkOnPrimary = SumiInk
+val DarkOnPrimary = Color(0xFF14120E)
 val DarkPrimaryContainer = Color(0xFF5B4119)
-val DarkOnPrimaryContainer = Color(0xFFFBE0B4)
+val DarkOnPrimaryContainer = ParchmentCream
 
 val DarkSecondary = Color(0xFFC9AE82)
 val DarkOnSecondary = Color(0xFF2C2316)
@@ -70,8 +70,8 @@ val DarkSurface = Color(0xFF14120E)
 val DarkOnSurface = ParchmentCream
 val DarkSurfaceVariant = Color(0xFF2D281F)
 val DarkOnSurfaceVariant = Color(0xFFD0C4B4)
-val DarkOutline = Color(0xFF8E8272)
-val DarkOutlineVariant = Color(0xFF443D32)
+val DarkOutline = Color(0xFF443D32)
+val DarkOutlineVariant = Color(0xFF322D25)
 val DarkSurfaceContainerLowest = Color(0xFF0F0D0A)
 val DarkSurfaceContainerLow = Color(0xFF1C1914)
 val DarkSurfaceContainer = SumiInk

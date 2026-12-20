@@ -41,6 +41,7 @@ import app.shenryu.core.ui.ExpandableText
 import app.shenryu.core.ui.MediaCompactCard
 import app.shenryu.core.ui.ShenryuImage
 import app.shenryu.data.repository.MediaRepository
+import app.shenryu.ui.theme.LocalTitleLanguage
 import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -119,7 +120,7 @@ fun CharacterDetailsScreen(
                         ) {
                             items(roles, key = { "char_${it.id}_${it.relation}" }) { media ->
                                 MediaCompactCard(
-                                    title = media.userPreferredName,
+                                    title = media.displayTitle(LocalTitleLanguage.current),
                                     coverUrl = media.cover,
                                     score = media.meanScore,
                                     badgeText = media.relation,

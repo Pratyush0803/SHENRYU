@@ -43,6 +43,13 @@ class SettingsStore(
         themeCachePrefs.edit().putString("dark_mode", raw).apply()
     }
 
+    fun hasPromptedNotifications(): Boolean =
+        themeCachePrefs.getBoolean("notifications_prompted", false)
+
+    fun markNotificationsPrompted() {
+        themeCachePrefs.edit().putBoolean("notifications_prompted", true).apply()
+    }
+
     val uiSettings: Flow<UiSettings> = decodeFlow(uiKey, UiSettings())
     val playerSettings: Flow<PlayerSettings> = decodeFlow(playerKey, PlayerSettings())
     val readerSettings: Flow<ReaderSettings> = decodeFlow(readerKey, ReaderSettings())

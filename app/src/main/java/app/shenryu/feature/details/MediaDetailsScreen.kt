@@ -3,9 +3,13 @@ package app.shenryu.feature.details
 import android.content.Intent
 import android.net.Uri
 import android.text.Html
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +21,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,20 +36,35 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BookmarkAdded
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAddCheck
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.RemoveDone
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -85,11 +106,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.widget.Toast
 import app.shenryu.core.model.Book
 import app.shenryu.core.model.Character
 import app.shenryu.core.model.Episode
@@ -99,13 +122,18 @@ import app.shenryu.core.model.Media
 import app.shenryu.core.model.ShowResponse
 import app.shenryu.core.model.Video
 import app.shenryu.core.model.VideoContainer
+import app.shenryu.core.storage.CustomCategory
+import app.shenryu.core.storage.ItemProgressStore
+import app.shenryu.core.storage.LocalLibraryState
 import app.shenryu.core.ui.ErrorStateView
 import app.shenryu.core.ui.ExpandableText
 import app.shenryu.core.ui.ImagePreviewDialog
 import app.shenryu.core.ui.KenBurnsBanner
 import app.shenryu.core.ui.MediaCompactCard
 import app.shenryu.core.ui.ShenryuImage
+import app.shenryu.core.ui.rememberNotificationPermissionRequester
 import app.shenryu.feature.player.MediaSessionHandoff
+import app.shenryu.ui.theme.LocalTitleLanguage
 import app.shenryu.ui.theme.shenryuColors
 import org.koin.androidx.compose.koinViewModel
 import kotlin.math.roundToInt
@@ -133,10 +161,14 @@ fun MediaDetailsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val uiSettings by viewModel.uiSettings.collectAsStateWithLifecycle()
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
+    val isAnilistLoggedIn by viewModel.isAnilistLoggedIn.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val titleLang = LocalTitleLanguage.current
+    val requestNotificationPermission = rememberNotificationPermissionRequester()
 
     var previewImage by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var showListEditor by remember { mutableStateOf(false) }
+    var showLibraryCategoriesSheet by remember { mutableStateOf(false) }
     var showSourceSearch by remember { mutableStateOf(false) }
 
     val media = state.media
@@ -156,198 +188,506 @@ fun MediaDetailsScreen(
                 )
             }
             else -> {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(bottom = padding.calculateBottomPadding()),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(250.dp),
-                    ) {
-                        KenBurnsBanner(
-                            imageUrl = media.banner ?: media.cover,
-                            enabled = uiSettings.bannerAnimations,
-                            animationSpeed = uiSettings.animationSpeed,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .combinedClickable(
-                                    onClick = {},
-                                    onLongClick = { previewImage = "${media.userPreferredName} [Banner]" to (media.banner ?: media.cover) },
-                                ),
-                        )
-                        Row(
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                .align(Alignment.TopCenter),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                                .height(254.dp),
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                            KenBurnsBanner(
+                                imageUrl = media.banner ?: media.cover,
+                                enabled = uiSettings.bannerAnimations,
+                                animationSpeed = uiSettings.animationSpeed,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .combinedClickable(
+                                        onClick = {},
+                                        onLongClick = { previewImage = "${media.displayTitle(titleLang)} [Banner]" to (media.banner ?: media.cover) },
+                                    ),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            colors = listOf(
+                                                MaterialTheme.colorScheme.background.copy(alpha = 0.25f),
+                                                MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
+                                                MaterialTheme.colorScheme.background,
+                                            ),
+                                        ),
+                                    ),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .align(Alignment.TopCenter),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                IconButton(onClick = onBack) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Surface(
+                                    onClick = onBack,
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.9f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier.size(40.dp),
                                 ) {
-                                    IconButton(onClick = viewModel::toggleFavorite) {
+                                    Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = if (media.isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                            contentDescription = "Favorite",
-                                            tint = if (media.isFav) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                            Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = "Back",
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(20.dp),
                                         )
                                     }
                                 }
-                                media.shareLink?.let { url ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Surface(
+                                        onClick = {
+                                            viewModel.toggleFavorite()
+                                            Toast.makeText(
+                                                context,
+                                                if (media.isFav) "Removed from Favorites" else "Added to Favorites & Library",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        },
                                         shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                                        color = if (media.isFav) {
+                                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.94f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.9f)
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (media.isFav) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
+                                        ),
+                                        modifier = Modifier.size(40.dp),
                                     ) {
-                                        IconButton(onClick = {
-                                            context.startActivity(
-                                                Intent.createChooser(
-                                                    Intent(Intent.ACTION_SEND).apply {
-                                                        type = "text/plain"
-                                                        putExtra(Intent.EXTRA_TEXT, url)
-                                                    },
-                                                    media.userPreferredName,
-                                                ),
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (media.isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                contentDescription = "Favorite",
+                                                tint = if (media.isFav) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(20.dp),
                                             )
-                                        }) {
-                                            Icon(Icons.Rounded.Share, contentDescription = "Share")
+                                        }
+                                    }
+                                    media.shareLink?.let { url ->
+                                        Surface(
+                                            onClick = {
+                                                context.startActivity(
+                                                    Intent.createChooser(
+                                                        Intent(Intent.ACTION_SEND).apply {
+                                                            type = "text/plain"
+                                                            putExtra(Intent.EXTRA_TEXT, url)
+                                                        },
+                                                        media.displayTitle(titleLang),
+                                                    ),
+                                                )
+                                            },
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.9f),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                            modifier = Modifier.size(40.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    Icons.Rounded.Share,
+                                                    contentDescription = "Share",
+                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .align(Alignment.BottomStart)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalAlignment = Alignment.Bottom,
-                        ) {
-                            ShenryuImage(
-                                url = media.cover,
-                                contentDescription = media.userPreferredName,
+                            Row(
                                 modifier = Modifier
-                                    .width(96.dp)
-                                    .height(138.dp)
-                                    .clip(MaterialTheme.shapes.medium)
-                                    .combinedClickable(
-                                        onClick = {},
-                                        onLongClick = { previewImage = "${media.userPreferredName} [Cover]" to media.cover },
-                                    ),
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    .fillMaxWidth()
+                                    .align(Alignment.BottomStart)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.Bottom,
                             ) {
-                                Text(
-                                    text = media.userPreferredName,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.combinedClickable(
-                                        onClick = {},
-                                        onLongClick = {
-                                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Title", media.userPreferredName))
-                                        },
-                                    ),
-                                )
-                                Text(
-                                    text = listOfNotNull(
-                                        media.format,
-                                        media.status,
-                                        media.meanScore?.let { "$it%" },
-                                    ).joinToString(" • "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Button(
-                                    onClick = { showListEditor = true },
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    shadowElevation = 4.dp,
+                                    modifier = Modifier
+                                        .width(102.dp)
+                                        .height(148.dp)
+                                        .combinedClickable(
+                                            onClick = {},
+                                            onLongClick = { previewImage = "${media.displayTitle(titleLang)} [Cover]" to media.cover },
+                                        ),
                                 ) {
-                                    Icon(
-                                        imageVector = if (media.userStatus != null) Icons.Rounded.Edit else Icons.Rounded.Add,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
+                                    ShenryuImage(
+                                        url = media.cover,
+                                        contentDescription = media.displayTitle(titleLang),
+                                        modifier = Modifier.fillMaxSize(),
                                     )
-                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        media.meanScore?.let { sc ->
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.shenryuColors.dragonGold,
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.Star,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFF14120E),
+                                                        modifier = Modifier.size(12.dp),
+                                                    )
+                                                    Text(
+                                                        text = String.format("%.1f", sc / 10f),
+                                                        style = MaterialTheme.shenryuColors.monoStyle,
+                                                        color = Color(0xFF14120E),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        media.status?.let { st ->
+                                            val releasing = st.equals("RELEASING", ignoreCase = true)
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (releasing) {
+                                                    MaterialTheme.shenryuColors.statusWatching.copy(alpha = 0.18f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                                },
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (releasing) MaterialTheme.shenryuColors.statusWatching.copy(alpha = 0.45f)
+                                                    else MaterialTheme.colorScheme.outline,
+                                                ),
+                                            ) {
+                                                Text(
+                                                    text = if (releasing) "Ongoing" else st.lowercase().replaceFirstChar { it.uppercase() },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+
                                     Text(
-                                        text = media.userStatus?.let { "$it (${media.userProgress ?: 0})" } ?: "Add to List",
-                                        style = MaterialTheme.typography.labelMedium,
+                                        text = media.displayTitle(titleLang),
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.combinedClickable(
+                                            onClick = {},
+                                            onLongClick = {
+                                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Title", media.displayTitle(titleLang)))
+                                            },
+                                        ),
+                                    )
+                                    val countMeta = when {
+                                        media.isAnime -> media.anime?.totalEpisodes?.let { "$it Episodes" }
+                                        else -> media.manga?.totalChapters?.let { "$it Chapters" }
+                                    }
+                                    Text(
+                                        text = listOfNotNull(
+                                            media.anime?.mainStudio?.name ?: media.format,
+                                            media.startDate?.year?.toString(),
+                                            countMeta,
+                                        ).joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
                         }
-                    }
 
-                    PrimaryTabRow(selectedTabIndex = state.activeTab) {
-                        Tab(
-                            selected = state.activeTab == 0,
-                            onClick = { viewModel.selectTab(0) },
-                            text = { Text("Info") },
-                        )
-                        Tab(
-                            selected = state.activeTab == 1,
-                            onClick = { viewModel.selectTab(1) },
-                            text = {
-                                Text(
-                                    when {
-                                        media.isAnime -> "Watch"
-                                        media.isNovel -> "Novels"
-                                        else -> "Read"
-                                    },
+                        // 3 Compact Action Chips: Library + Categories, Tracking, Sources
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Surface(
+                                onClick = {
+                                    if (!state.isInLibrary) {
+                                        viewModel.quickAddToLibrary()
+                                        requestNotificationPermission()
+                                        Toast.makeText(context, "Added to Library (Current)", Toast.LENGTH_SHORT).show()
+                                    }
+                                    showLibraryCategoriesSheet = true
+                                },
+                                shape = CircleShape,
+                                color = if (state.isInLibrary) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (state.isInLibrary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.isInLibrary) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkBorder,
+                                        contentDescription = null,
+                                        tint = if (state.isInLibrary) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = when {
+                                            !state.isInLibrary -> "Add Library"
+                                            state.assignedCategoryIds.isNotEmpty() -> "In Library (${state.assignedCategoryIds.size})"
+                                            else -> "In Library"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (state.isInLibrary) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = { showListEditor = true },
+                                shape = CircleShape,
+                                color = if (!media.userStatus.isNullOrBlank()) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (!media.userStatus.isNullOrBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Sync,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    val statusChipText = media.userStatus?.let { st ->
+                                        val clean = st.lowercase().replaceFirstChar { it.uppercase() }
+                                        val prog = media.userProgress ?: 0
+                                        if (prog > 0) "$clean · $prog" else clean
+                                    } ?: "Tracking"
+                                    Text(
+                                        text = statusChipText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = { viewModel.selectTab(1) },
+                                shape = CircleShape,
+                                color = if (state.activeTab == 1) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (state.activeTab == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Dns,
+                                        contentDescription = null,
+                                        tint = if (state.activeTab == 1) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = state.sourceNames.getOrElse(state.selected.source) { "Sources" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (state.activeTab == 1) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+
+                        // Capsule Segmented Switch: Info | Watch / Read / Novels
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                val contentLabel = when {
+                                    media.isAnime -> "Watch"
+                                    media.isNovel -> "Novels"
+                                    else -> "Read"
+                                }
+                                listOf("Info" to 0, contentLabel to 1).forEach { (tabLabel, idx) ->
+                                    val selected = state.activeTab == idx
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                            .clickable { viewModel.selectTab(idx) }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = tabLabel,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            when (state.activeTab) {
+                                0 -> MediaInfoTab(
+                                    media = media,
+                                    showYtButton = uiSettings.showYtButton,
+                                    onOpenMedia = onOpenMedia,
+                                    onOpenCharacter = onOpenCharacter,
+                                    onOpenStudio = onOpenStudio,
+                                    onOpenAuthor = onOpenAuthor,
+                                    onSearchGenre = onSearchGenre,
+                                    onSearchTag = onSearchTag,
                                 )
-                            },
-                        )
+                                else -> MediaContentTab(
+                                    media = media,
+                                    state = state,
+                                    onSelectSource = viewModel::selectSource,
+                                    onToggleDub = viewModel::togglePreferDub,
+                                    onToggleReverse = viewModel::toggleReversed,
+                                    onOpenSourceSearch = {
+                                        viewModel.searchInSource(media.mainName())
+                                        showSourceSearch = true
+                                    },
+                                    onOpenExtensions = { onOpenExtensions(if (media.isAnime) "ANIME" else "MANGA") },
+                                    onClickEpisode = viewModel::extractEpisodeStreams,
+                                    onClickChapter = { ch ->
+                                        val chapList = state.chapters.values.toList()
+                                        MediaSessionHandoff.activeMangaMedia = media
+                                        MediaSessionHandoff.activeChapters = chapList
+                                        MediaSessionHandoff.activeChapterIndex = chapList.indexOfFirst { it.link == ch.link }.coerceAtLeast(0)
+                                        onReadChapter(media, ch)
+                                    },
+                                    onClickNovelShow = viewModel::loadBookDetails,
+                                    onToggleSingleItem = viewModel::toggleSingleItemCompleted,
+                                    onToggleItemSelection = viewModel::toggleItemSelection,
+                                    onSelectAllItems = viewModel::selectAllItems,
+                                    onClearItemSelection = viewModel::clearItemSelection,
+                                    onSetSelectedCompleted = viewModel::setItemsCompleted,
+                                    onMarkPreviousCompleted = viewModel::markPreviousCompleted,
+                                )
+                            }
+                        }
                     }
 
-                    when (state.activeTab) {
-                        0 -> MediaInfoTab(
-                            media = media,
-                            showYtButton = uiSettings.showYtButton,
-                            onOpenMedia = onOpenMedia,
-                            onOpenCharacter = onOpenCharacter,
-                            onOpenStudio = onOpenStudio,
-                            onOpenAuthor = onOpenAuthor,
-                            onSearchGenre = onSearchGenre,
-                            onSearchTag = onSearchTag,
-                        )
-                        else -> MediaContentTab(
-                            media = media,
-                            state = state,
-                            onSelectSource = viewModel::selectSource,
-                            onToggleDub = viewModel::togglePreferDub,
-                            onToggleReverse = viewModel::toggleReversed,
-                            onOpenSourceSearch = {
-                                viewModel.searchInSource(media.mainName())
-                                showSourceSearch = true
+                    // Floating Extended Watch / Read FAB at Bottom-Right (Stitch [03] / [05])
+                    val nextEpisode = if (media.isAnime) {
+                        state.episodes.values.firstOrNull { ep ->
+                            !ItemProgressStore.isCompleted(state.itemProgress, ep.link, ep.number, media.userProgress)
+                        } ?: state.episodes.values.firstOrNull()
+                    } else null
+                    val nextChapter = if (!media.isAnime && !media.isNovel) {
+                        state.chapters.values.firstOrNull { ch ->
+                            !ItemProgressStore.isCompleted(state.itemProgress, ch.link, ch.number, media.userProgress)
+                        } ?: state.chapters.values.firstOrNull()
+                    } else null
+
+                    if (state.selectedItemKeys.isEmpty() && (nextEpisode != null || nextChapter != null)) {
+                        val fabLabel = when {
+                            nextEpisode != null -> if ((media.userProgress ?: 0) > 0) "Resume Ep ${nextEpisode.number}" else "Watch Ep ${nextEpisode.number}"
+                            else -> "Read Ch ${nextChapter!!.number}"
+                        }
+                        Surface(
+                            onClick = {
+                                when {
+                                    nextEpisode != null -> viewModel.extractEpisodeStreams(nextEpisode)
+                                    nextChapter != null -> {
+                                        val chapList = state.chapters.values.toList()
+                                        MediaSessionHandoff.activeMangaMedia = media
+                                        MediaSessionHandoff.activeChapters = chapList
+                                        MediaSessionHandoff.activeChapterIndex = chapList.indexOfFirst { it.link == nextChapter.link }.coerceAtLeast(0)
+                                        onReadChapter(media, nextChapter)
+                                    }
+                                }
                             },
-                            onOpenExtensions = { onOpenExtensions(if (media.isAnime) "ANIME" else "MANGA") },
-                            onClickEpisode = viewModel::extractEpisodeStreams,
-                            onClickChapter = { ch ->
-                                val chapList = state.chapters.values.toList()
-                                MediaSessionHandoff.activeMangaMedia = media
-                                MediaSessionHandoff.activeChapters = chapList
-                                MediaSessionHandoff.activeChapterIndex = chapList.indexOfFirst { it.link == ch.link }.coerceAtLeast(0)
-                                onReadChapter(media, ch)
-                            },
-                            onClickNovelShow = viewModel::loadBookDetails,
-                        )
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .navigationBarsPadding()
+                                .padding(end = 16.dp, bottom = 20.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            shadowElevation = 8.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (nextEpisode != null) Icons.Rounded.PlayArrow else Icons.AutoMirrored.Rounded.MenuBook,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = fabLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -358,6 +698,25 @@ fun MediaDetailsScreen(
         ImagePreviewDialog(title = title, imageUrl = url, onDismiss = { previewImage = null })
     }
 
+    if (showLibraryCategoriesSheet && media != null) {
+        LibraryCategoriesSheet(
+            media = media,
+            isInLibrary = state.isInLibrary,
+            assignedCategoryIds = state.assignedCategoryIds,
+            customCategories = state.customCategories,
+            onDismiss = { showLibraryCategoriesSheet = false },
+            onSaveCategories = { status, catIds ->
+                viewModel.setLibraryCategories(catIds, status)
+                showLibraryCategoriesSheet = false
+            },
+            onCreateCategory = viewModel::createAndAssignCategory,
+            onRemoveFromLibrary = {
+                viewModel.deleteListEntry()
+                showLibraryCategoriesSheet = false
+            },
+        )
+    }
+
     if (showListEditor && media != null) {
         val customListNames = if (media.isAnime) {
             userProfile?.animeCustomLists.orEmpty()
@@ -366,6 +725,7 @@ fun MediaDetailsScreen(
         }
         MediaListEditorSheet(
             media = media,
+            isRemoteConnected = isAnilistLoggedIn,
             availableCustomLists = customListNames,
             onDismiss = { showListEditor = false },
             onSave = { prog, score, rep, notes, status, priv, start, end, customs ->
@@ -440,10 +800,12 @@ private fun MediaInfoTab(
     onSearchTag: (String, String) -> Unit,
 ) {
     val context = LocalContext.current
+    val titleLang = LocalTitleLanguage.current
+    val requestNotificationPermission = rememberNotificationPermissionRequester()
     val mediaTypeStr = if (media.isAnime) "ANIME" else "MANGA"
 
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -581,7 +943,7 @@ private fun MediaInfoTab(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(media.relations, key = { "rel_${it.id}_${it.relation}" }) { rel ->
                             MediaCompactCard(
-                                title = rel.userPreferredName,
+                                title = rel.displayTitle(LocalTitleLanguage.current),
                                 coverUrl = rel.cover,
                                 score = rel.meanScore,
                                 badgeText = rel.relation,
@@ -600,7 +962,7 @@ private fun MediaInfoTab(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(media.recommendations, key = { "rec_${it.id}" }) { rec ->
                             MediaCompactCard(
-                                title = rec.userPreferredName,
+                                title = rec.displayTitle(LocalTitleLanguage.current),
                                 coverUrl = rec.cover,
                                 score = rec.meanScore,
                                 onClick = { onOpenMedia(rec) },
@@ -622,7 +984,7 @@ private fun InfoRow(label: String, value: String?) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun MediaContentTab(
     media: Media,
@@ -635,8 +997,30 @@ private fun MediaContentTab(
     onClickEpisode: (Episode) -> Unit,
     onClickChapter: (MangaChapter) -> Unit,
     onClickNovelShow: (ShowResponse) -> Unit,
+    onToggleSingleItem: (String, String, Boolean, List<Pair<String, String>>) -> Unit,
+    onToggleItemSelection: (String) -> Unit,
+    onSelectAllItems: (List<String>) -> Unit,
+    onClearItemSelection: () -> Unit,
+    onSetSelectedCompleted: (List<Pair<String, String>>, Boolean, List<Pair<String, String>>) -> Unit,
+    onMarkPreviousCompleted: (String, List<Pair<String, String>>) -> Unit,
 ) {
     var sourceDropdownExpanded by remember { mutableStateOf(false) }
+    val itemSelectionMode = state.selectedItemKeys.isNotEmpty()
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val completedBadgeBg = if (isDarkTheme) {
+        Color(0xFF1D4B34)
+    } else {
+        Color(0xFFE1F5EA)
+    }
+    val completedBadgeFg = if (isDarkTheme) {
+        Color(0xFF7BE8AD)
+    } else {
+        Color(0xFF13683E)
+    }
+
+    BackHandler(enabled = itemSelectionMode) {
+        onClearItemSelection()
+    }
 
     Column(
         modifier = Modifier
@@ -687,6 +1071,31 @@ private fun MediaContentTab(
             }
         }
 
+        state.savedSourceHint?.let { missingSource ->
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Restored extension \"$missingSource\" isn't installed or enabled yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onOpenExtensions) {
+                        Text("Extensions")
+                    }
+                }
+            }
+        }
+
         if (media.isAnime) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -708,7 +1117,9 @@ private fun MediaContentTab(
                 }
             }
             media.isAnime && state.episodes.isEmpty() -> EmptySourceNotice(
-                statusHint = state.parserStatus,
+                statusHint = state.savedSourceHint?.let {
+                    "Restored extension \"$it\" is not installed or enabled yet. Install or enable it in Extensions, or pick another source."
+                } ?: state.parserStatus,
                 onSearchSource = onOpenSourceSearch,
                 onOpenExtensions = onOpenExtensions,
             )
@@ -718,29 +1129,136 @@ private fun MediaContentTab(
                 onOpenExtensions = onOpenExtensions,
             )
             !media.isAnime && !media.isNovel && state.chapters.isEmpty() -> EmptySourceNotice(
-                statusHint = state.parserStatus,
+                statusHint = state.savedSourceHint?.let {
+                    "Restored extension \"$it\" is not installed or enabled yet. Install or enable it in Extensions, or pick another source."
+                } ?: state.parserStatus,
                 onSearchSource = onOpenSourceSearch,
                 onOpenExtensions = onOpenExtensions,
             )
             media.isAnime -> {
-                val list = state.episodes.values.toList().let {
-                    if (state.selected.recyclerReversed) it.reversed() else it
+                val naturalItems = remember(state.episodes) {
+                    state.episodes.values.map { it.link to it.number }
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    itemsIndexed(list, key = { idx, ep -> "${ep.number}#${ep.link}#$idx" }) { _, ep ->
-                        val watched = (media.userProgress ?: 0) >= (ep.number.toFloatOrNull()?.toInt() ?: Int.MAX_VALUE)
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onClickEpisode(ep) },
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (watched) {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainer
+                val fullList = remember(state.episodes, state.selected.recyclerReversed) {
+                    state.episodes.values.toList().let {
+                        if (state.selected.recyclerReversed) it.reversed() else it
+                    }
+                }
+                val chunkSize = if (fullList.size > 200) 100 else 50
+                val chunks = remember(fullList, chunkSize) {
+                    if (fullList.size > 40) fullList.chunked(chunkSize) else emptyList()
+                }
+                var selectedChunkIndex by remember(fullList.size, state.selected.source) {
+                    val matched = if (chunks.isNotEmpty()) {
+                        chunks.indexOfFirst { chunk ->
+                            chunk.any { ep ->
+                                !ItemProgressStore.isCompleted(state.itemProgress, ep.link, ep.number, media.userProgress)
+                            }
+                        }.takeIf { it >= 0 } ?: 0
+                    } else 0
+                    mutableIntStateOf(if (chunks.isNotEmpty()) matched else -1)
+                }
+                val visibleList = if (selectedChunkIndex in chunks.indices) chunks[selectedChunkIndex] else fullList
+                val visiblePairs = remember(visibleList) { visibleList.map { it.link to it.number } }
+
+                if (itemSelectionMode) {
+                    val selectedTargets = remember(naturalItems, state.selectedItemKeys) {
+                        naturalItems.filter { "${it.first}#${it.second}" in state.selectedItemKeys }
+                    }
+                    ItemSelectionActionBar(
+                        selectedCount = selectedTargets.size,
+                        allVisibleSelected = visiblePairs.isNotEmpty() &&
+                            visiblePairs.all { "${it.first}#${it.second}" in state.selectedItemKeys },
+                        markDoneLabel = "Mark Watched",
+                        markUndoneLabel = "Mark Unwatched",
+                        canMarkPrevious = selectedTargets.size == 1,
+                        onClear = onClearItemSelection,
+                        onToggleSelectAll = {
+                            val visKeys = visiblePairs.map { "${it.first}#${it.second}" }
+                            if (visKeys.isNotEmpty() && visKeys.all { it in state.selectedItemKeys }) {
+                                onClearItemSelection()
+                            } else {
+                                onSelectAllItems(visKeys)
+                            }
+                        },
+                        onMarkCompleted = { onSetSelectedCompleted(selectedTargets, true, naturalItems) },
+                        onMarkUncompleted = { onSetSelectedCompleted(selectedTargets, false, naturalItems) },
+                        onMarkPrevious = {
+                            selectedTargets.singleOrNull()?.let { target ->
+                                onMarkPreviousCompleted("${target.first}#${target.second}", naturalItems)
+                            }
+                        },
+                    )
+                }
+
+                if (chunks.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SectionRangeChip(
+                            label = "All (${fullList.size})",
+                            selected = selectedChunkIndex == -1,
+                            onClick = { selectedChunkIndex = -1 },
+                        )
+                        chunks.forEachIndexed { cIdx, chunk ->
+                            val firstLabel = chunk.firstOrNull()?.number ?: (cIdx * chunkSize + 1).toString()
+                            val lastLabel = chunk.lastOrNull()?.number ?: ((cIdx + 1) * chunkSize).toString()
+                            SectionRangeChip(
+                                label = "$firstLabel - $lastLabel",
+                                selected = selectedChunkIndex == cIdx,
+                                onClick = { selectedChunkIndex = cIdx },
+                            )
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 104.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    itemsIndexed(visibleList, key = { idx, ep -> "${ep.number}#${ep.link}#$idx" }) { _, ep ->
+                        val itemKey = "${ep.link}#${ep.number}"
+                        val isSelected = itemKey in state.selectedItemKeys
+                        val watched = ItemProgressStore.isCompleted(
+                            record = state.itemProgress,
+                            link = ep.link,
+                            number = ep.number,
+                            fallbackProgress = media.userProgress,
+                        )
+                        val resumeSeconds = ItemProgressStore.getResumePosition(state.itemProgress, ep.link, ep.number)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = when {
+                                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                watched -> MaterialTheme.colorScheme.surfaceContainerLow
+                                else -> MaterialTheme.colorScheme.surfaceContainerLowest
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = when {
+                                    isSelected -> MaterialTheme.colorScheme.primary
+                                    ep.isFiller -> MaterialTheme.shenryuColors.fillerBadge
+                                    watched -> MaterialTheme.colorScheme.outlineVariant
+                                    else -> MaterialTheme.colorScheme.outline
                                 },
                             ),
-                            border = if (ep.isFiller) BorderStroke(1.dp, MaterialTheme.shenryuColors.fillerBadge) else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .combinedClickable(
+                                    onClick = {
+                                        if (itemSelectionMode) {
+                                            onToggleItemSelection(itemKey)
+                                        } else {
+                                            onClickEpisode(ep)
+                                        }
+                                    },
+                                    onLongClick = { onToggleItemSelection(itemKey) },
+                                ),
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
@@ -751,22 +1269,64 @@ private fun MediaContentTab(
                                     ShenryuImage(
                                         url = thumb.url,
                                         contentDescription = null,
-                                        modifier = Modifier.size(92.dp, 58.dp).clip(MaterialTheme.shapes.small),
+                                        modifier = Modifier
+                                            .size(92.dp, 58.dp)
+                                            .clip(RoundedCornerShape(10.dp)),
                                     )
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
                                     Text(
                                         text = "Episode ${ep.number}${ep.title?.let { " • $it" } ?: ""}",
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = if (watched) FontWeight.Normal else FontWeight.SemiBold,
+                                        ),
+                                        color = if (watched) {
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (ep.isFiller) {
-                                        Text(
-                                            text = "FILLER",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.shenryuColors.fillerBadge,
-                                        )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (watched) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = completedBadgeBg,
+                                            ) {
+                                                Text(
+                                                    text = "WATCHED",
+                                                    style = MaterialTheme.shenryuColors.monoStyle,
+                                                    color = completedBadgeFg,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        } else if (resumeSeconds > 0L) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.shenryuColors.dragonGold.copy(alpha = 0.2f),
+                                            ) {
+                                                Text(
+                                                    text = "RESUME ${formatDurationBrief(resumeSeconds)}",
+                                                    style = MaterialTheme.shenryuColors.monoStyle,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        }
+                                        if (ep.isFiller) {
+                                            Text(
+                                                text = "FILLER",
+                                                style = MaterialTheme.shenryuColors.monoStyle,
+                                                color = MaterialTheme.shenryuColors.fillerBadge,
+                                            )
+                                        }
                                     }
                                     ep.description?.let { desc ->
                                         Text(
@@ -778,7 +1338,40 @@ private fun MediaContentTab(
                                         )
                                     }
                                 }
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play")
+                                if (itemSelectionMode) {
+                                    Icon(
+                                        imageVector = if (isSelected) {
+                                            Icons.Rounded.CheckCircle
+                                        } else {
+                                            Icons.Rounded.RadioButtonUnchecked
+                                        },
+                                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                                        tint = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                } else {
+                                    IconButton(
+                                        onClick = {
+                                            onToggleSingleItem(ep.link, ep.number, watched, naturalItems)
+                                        },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (watched) {
+                                                Icons.Rounded.CheckCircle
+                                            } else {
+                                                Icons.Rounded.RadioButtonUnchecked
+                                            },
+                                            contentDescription = if (watched) "Mark unwatched" else "Mark watched",
+                                            tint = if (watched) completedBadgeFg else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -787,6 +1380,7 @@ private fun MediaContentTab(
             media.isNovel -> {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(130.dp),
+                    contentPadding = PaddingValues(bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -802,27 +1396,318 @@ private fun MediaContentTab(
                 }
             }
             else -> {
-                val list = state.chapters.values.toList().let {
-                    if (state.selected.recyclerReversed) it.reversed() else it
+                val naturalItems = remember(state.chapters) {
+                    state.chapters.values.map { it.link to it.number }
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(list, key = { idx, ch -> "${ch.link}#$idx" }) { _, ch ->
-                        Card(
+                val fullList = remember(state.chapters, state.selected.recyclerReversed) {
+                    state.chapters.values.toList().let {
+                        if (state.selected.recyclerReversed) it.reversed() else it
+                    }
+                }
+                val chunkSize = if (fullList.size > 200) 100 else 50
+                val chunks = remember(fullList, chunkSize) {
+                    if (fullList.size > 40) fullList.chunked(chunkSize) else emptyList()
+                }
+                var selectedChunkIndex by remember(fullList.size, state.selected.source) {
+                    val matched = if (chunks.isNotEmpty()) {
+                        chunks.indexOfFirst { chunk ->
+                            chunk.any { ch ->
+                                !ItemProgressStore.isCompleted(state.itemProgress, ch.link, ch.number, media.userProgress)
+                            }
+                        }.takeIf { it >= 0 } ?: 0
+                    } else 0
+                    mutableIntStateOf(if (chunks.isNotEmpty()) matched else -1)
+                }
+                val visibleList = if (selectedChunkIndex in chunks.indices) chunks[selectedChunkIndex] else fullList
+                val visiblePairs = remember(visibleList) { visibleList.map { it.link to it.number } }
+
+                if (itemSelectionMode) {
+                    val selectedTargets = remember(naturalItems, state.selectedItemKeys) {
+                        naturalItems.filter { "${it.first}#${it.second}" in state.selectedItemKeys }
+                    }
+                    ItemSelectionActionBar(
+                        selectedCount = selectedTargets.size,
+                        allVisibleSelected = visiblePairs.isNotEmpty() &&
+                            visiblePairs.all { "${it.first}#${it.second}" in state.selectedItemKeys },
+                        markDoneLabel = "Mark Read",
+                        markUndoneLabel = "Mark Unread",
+                        canMarkPrevious = selectedTargets.size == 1,
+                        onClear = onClearItemSelection,
+                        onToggleSelectAll = {
+                            val visKeys = visiblePairs.map { "${it.first}#${it.second}" }
+                            if (visKeys.isNotEmpty() && visKeys.all { it in state.selectedItemKeys }) {
+                                onClearItemSelection()
+                            } else {
+                                onSelectAllItems(visKeys)
+                            }
+                        },
+                        onMarkCompleted = { onSetSelectedCompleted(selectedTargets, true, naturalItems) },
+                        onMarkUncompleted = { onSetSelectedCompleted(selectedTargets, false, naturalItems) },
+                        onMarkPrevious = {
+                            selectedTargets.singleOrNull()?.let { target ->
+                                onMarkPreviousCompleted("${target.first}#${target.second}", naturalItems)
+                            }
+                        },
+                    )
+                }
+
+                if (chunks.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SectionRangeChip(
+                            label = "All (${fullList.size})",
+                            selected = selectedChunkIndex == -1,
+                            onClick = { selectedChunkIndex = -1 },
+                        )
+                        chunks.forEachIndexed { cIdx, chunk ->
+                            val firstLabel = chunk.firstOrNull()?.number ?: (cIdx * chunkSize + 1).toString()
+                            val lastLabel = chunk.lastOrNull()?.number ?: ((cIdx + 1) * chunkSize).toString()
+                            SectionRangeChip(
+                                label = "$firstLabel - $lastLabel",
+                                selected = selectedChunkIndex == cIdx,
+                                onClick = { selectedChunkIndex = cIdx },
+                            )
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 104.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(visibleList, key = { idx, ch -> "${ch.link}#$idx" }) { _, ch ->
+                        val itemKey = "${ch.link}#${ch.number}"
+                        val isSelected = itemKey in state.selectedItemKeys
+                        val isRead = ItemProgressStore.isCompleted(
+                            record = state.itemProgress,
+                            link = ch.link,
+                            number = ch.number,
+                            fallbackProgress = media.userProgress,
+                        )
+                        val resumePage = ItemProgressStore.getResumePosition(state.itemProgress, ch.link, ch.number)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = when {
+                                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                isRead -> MaterialTheme.colorScheme.surfaceContainerLow
+                                else -> MaterialTheme.colorScheme.surfaceContainerLowest
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = when {
+                                    isSelected -> MaterialTheme.colorScheme.primary
+                                    isRead -> MaterialTheme.colorScheme.outlineVariant
+                                    else -> MaterialTheme.colorScheme.outline
+                                },
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onClickChapter(ch) },
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                .clip(RoundedCornerShape(14.dp))
+                                .combinedClickable(
+                                    onClick = {
+                                        if (itemSelectionMode) {
+                                            onToggleItemSelection(itemKey)
+                                        } else {
+                                            onClickChapter(ch)
+                                        }
+                                    },
+                                    onLongClick = { onToggleItemSelection(itemKey) },
+                                ),
                         ) {
-                            ListItem(
-                                headlineContent = { Text("Chapter ${ch.number}${ch.title?.let { " — $it" } ?: ""}") },
-                                supportingContent = ch.scanlator?.let { { Text(it) } },
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "Chapter ${ch.number}${ch.title?.let { " — $it" } ?: ""}",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = if (isRead) FontWeight.Normal else FontWeight.SemiBold,
+                                        ),
+                                        color = if (isRead) {
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (isRead) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = completedBadgeBg,
+                                            ) {
+                                                Text(
+                                                    text = "READ",
+                                                    style = MaterialTheme.shenryuColors.monoStyle,
+                                                    color = completedBadgeFg,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        } else if (resumePage > 0L) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.shenryuColors.dragonGold.copy(alpha = 0.2f),
+                                            ) {
+                                                Text(
+                                                    text = "PAGE ${resumePage + 1}",
+                                                    style = MaterialTheme.shenryuColors.monoStyle,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        }
+                                        ch.scanlator?.takeIf { it.isNotBlank() }?.let { scan ->
+                                            Text(
+                                                text = scan,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (itemSelectionMode) {
+                                    Icon(
+                                        imageVector = if (isSelected) {
+                                            Icons.Rounded.CheckCircle
+                                        } else {
+                                            Icons.Rounded.RadioButtonUnchecked
+                                        },
+                                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                                        tint = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                } else {
+                                    IconButton(
+                                        onClick = {
+                                            onToggleSingleItem(ch.link, ch.number, isRead, naturalItems)
+                                        },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isRead) {
+                                                Icons.Rounded.CheckCircle
+                                            } else {
+                                                Icons.Rounded.RadioButtonUnchecked
+                                            },
+                                            contentDescription = if (isRead) "Mark unread" else "Mark read",
+                                            tint = if (isRead) completedBadgeFg else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ItemSelectionActionBar(
+    selectedCount: Int,
+    allVisibleSelected: Boolean,
+    markDoneLabel: String,
+    markUndoneLabel: String,
+    canMarkPrevious: Boolean,
+    onClear: () -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onMarkCompleted: () -> Unit,
+    onMarkUncompleted: () -> Unit,
+    onMarkPrevious: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClear, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear selection",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Text(
+                    text = "$selectedCount",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onToggleSelectAll, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.SelectAll,
+                        contentDescription = if (allVisibleSelected) "Clear visible" else "Select all visible",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                IconButton(onClick = onMarkCompleted, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.DoneAll,
+                        contentDescription = markDoneLabel,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                IconButton(onClick = onMarkUncompleted, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.RemoveDone,
+                        contentDescription = markUndoneLabel,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                if (canMarkPrevious) {
+                    IconButton(onClick = onMarkPrevious, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlaylistAddCheck,
+                            contentDescription = "Mark previous",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatDurationBrief(seconds: Long): String {
+    val total = seconds.coerceAtLeast(0L)
+    val mins = total / 60L
+    val secs = total % 60L
+    return "%d:%02d".format(mins, secs)
 }
 
 @Composable
@@ -859,6 +1744,7 @@ private fun EmptySourceNotice(
 @Composable
 private fun MediaListEditorSheet(
     media: Media,
+    isRemoteConnected: Boolean,
     availableCustomLists: List<String>,
     onDismiss: () -> Unit,
     onSave: (Int?, Int?, Int?, String?, String?, Boolean, FuzzyDate, FuzzyDate, List<String>) -> Unit,
@@ -997,7 +1883,178 @@ private fun MediaListEditorSheet(
                     .fillMaxWidth()
                     .padding(bottom = 24.dp),
             ) {
-                Text("Save to AniList & MAL")
+                Text(if (isRemoteConnected && media.id > 0) "Save & Sync Entry" else "Save to Library")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionRangeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        ),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.shenryuColors.monoStyle,
+            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun LibraryCategoriesSheet(
+    media: Media,
+    isInLibrary: Boolean,
+    assignedCategoryIds: Set<String>,
+    customCategories: List<CustomCategory>,
+    onDismiss: () -> Unit,
+    onSaveCategories: (status: String, categoryIds: Set<String>) -> Unit,
+    onCreateCategory: (String) -> Unit,
+    onRemoveFromLibrary: () -> Unit,
+) {
+    val statuses = listOf(
+        LocalLibraryState.KEY_CURRENT to "Current",
+        LocalLibraryState.KEY_COMPLETED to "Completed",
+        LocalLibraryState.KEY_PAUSED to "Paused",
+        LocalLibraryState.KEY_PLANNING to "Plan",
+    )
+    var selectedStatus by remember(media.userStatus) {
+        mutableStateOf(
+            when (val st = media.userStatus?.uppercase()) {
+                "CURRENT", "REPEATING", "WATCHING", "READING", null, "" -> LocalLibraryState.KEY_CURRENT
+                else -> st
+            },
+        )
+    }
+    var selectedCats by remember(assignedCategoryIds) { mutableStateOf(assignedCategoryIds) }
+    var newCategoryName by remember { mutableStateOf("") }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Label, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Library & Categories", style = MaterialTheme.typography.titleLarge)
+                }
+                if (isInLibrary) {
+                    TextButton(onClick = onRemoveFromLibrary) {
+                        Text("Remove", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Status", style = MaterialTheme.typography.titleSmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    statuses.forEach { (key, label) ->
+                        FilterChip(
+                            selected = selectedStatus == key,
+                            onClick = { selectedStatus = key },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Custom Categories", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = newCategoryName,
+                        onValueChange = { newCategoryName = it },
+                        placeholder = { Text("Create category...") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        enabled = newCategoryName.isNotBlank(),
+                        shape = CircleShape,
+                        onClick = {
+                            onCreateCategory(newCategoryName.trim())
+                            newCategoryName = ""
+                        },
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Create")
+                    }
+                }
+
+                if (customCategories.isEmpty()) {
+                    Text(
+                        text = "No custom categories yet. Create one above to organize this title.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    customCategories.forEach { cat ->
+                        val checked = cat.id in selectedCats
+                        Surface(
+                            onClick = {
+                                selectedCats = if (checked) selectedCats - cat.id else selectedCats + cat.id
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (checked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { isChecked ->
+                                        selectedCats = if (isChecked) selectedCats + cat.id else selectedCats - cat.id
+                                    },
+                                )
+                                Text(cat.name, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = { onSaveCategories(selectedStatus, selectedCats) },
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp),
+            ) {
+                Text("Save to Library")
             }
         }
     }

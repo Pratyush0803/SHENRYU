@@ -2,6 +2,19 @@
 
 All notable changes to **SHENRYU** are documented in this file.
 
+## [1.0.2] - 2026-12-20
+
+### Added
+- **Redesigned Washi Light & Sumi Dark UI**: Overhauled Library, Browse, Updates, More, and Media Details with clean typography, floating navigation, Dragon Gold accents, and section chunking (`1–50`, `51–100`) for long anime and manga series.
+- **Room SQLite Library & Custom Categories**: Migrated local library storage to AndroidX Room with custom category creation, reordering, assignment, and `Current`-first / `All`-last tab ordering.
+- **English Title Preference & Offline-to-Tracker Sync**: Defaulted titles to English across the entire app (`Settings -> Title Language`) and added automatic login sync plus manual one-tap catch-up sync to AniList & MyAnimeList.
+- **Background Backup Restore & Notifications**: Added Android 13+ notification permission prompting on launch, foreground WorkManager `.tachibk` / `.proto.gz` backup restore with live notification progress, library-only filtering by default, source/category restoration, and local release notifications for library updates.
+- **Library & Chapter/Episode Multi-Select**: Added long-press multi-card removal in Library, unmistakable `READ` / `WATCHED` pill badges, one-tap completion toggles, and multi-select batch marking (`Mark Read/Watched`, `Mark Unread/Unwatched`, `Mark Previous`) in Details.
+
+### Fixed
+- Fixed system theme switching crashes, library pull-to-refresh retention, Updates tab refresh retention & header button alignment, and backup status/source restoration accuracy.
+- Updated `quickjs-android` for 16 KB ELF page-size alignment on Android 15+ devices.
+
 ## [1.0.1] - 2026-12-20
 
 ### Fixed

@@ -59,7 +59,10 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -84,6 +87,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -117,9 +121,11 @@ import app.shenryu.core.storage.NovelReaderSettings
 import app.shenryu.core.storage.PlayerSettings
 import app.shenryu.core.storage.ReaderSettings
 import app.shenryu.core.storage.SettingsStore
+import app.shenryu.core.storage.TitleLanguage
 import app.shenryu.core.storage.UiSettings
 import app.shenryu.core.ui.UpdateAvailableDialog
 import app.shenryu.core.ui.WhatsNewDialog
+import app.shenryu.core.ui.rememberNotificationPermissionRequester
 import app.shenryu.data.backup.BackupArchive
 import app.shenryu.data.backup.BackupDecoder
 import app.shenryu.data.backup.BackupImportOptions
@@ -129,13 +135,19 @@ import app.shenryu.data.backup.BackupImporter
 import app.shenryu.data.backup.BackupPreview
 import app.shenryu.data.metadata.AppUpdater
 import app.shenryu.data.repository.AuthRepository
+import app.shenryu.data.repository.TrackerSyncManager
+import app.shenryu.data.repository.TrackerSyncResult
+import app.shenryu.worker.BackupRestoreCoordinator
 import app.shenryu.parsers.base.SourceRegistry
 import app.shenryu.ui.theme.AntiqueGold
 import app.shenryu.ui.theme.DragonGold
 import app.shenryu.ui.theme.ParchmentCream
 import app.shenryu.ui.theme.SumiInk
 import app.shenryu.ui.theme.shenryuColors
+import app.shenryu.worker.LibraryReleaseChecker
 import app.shenryu.worker.SubscriptionManager
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -213,12 +225,22 @@ fun SettingsScreen(
     appUpdater: AppUpdater = koinInject(),
     backupDecoder: BackupDecoder = koinInject(),
     backupImporter: BackupImporter = koinInject(),
+    backupRestoreCoordinator: BackupRestoreCoordinator = koinInject(),
+    trackerSyncManager: TrackerSyncManager = koinInject(),
+    libraryReleaseChecker: LibraryReleaseChecker = koinInject(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val general by settingsStore.generalSettings.collectAsStateWithLifecycle(initialValue = AppGeneralSettings())
     val uiSettings by settingsStore.uiSettings.collectAsStateWithLifecycle(initialValue = UiSettings())
     val discordUser by authRepository.discordUser.collectAsStateWithLifecycle()
+    val isAnilistLoggedIn by authRepository.isAnilistLoggedIn.collectAsStateWithLifecycle(initialValue = false)
+    val pendingSyncCount by trackerSyncManager.pendingSyncCountFlow.collectAsStateWithLifecycle(initialValue = 0)
+    val requestNotificationPermission = rememberNotificationPermissionRequester { granted ->
+        if (!granted) {
+            Toast.makeText(context, "Allow notifications in system settings to receive release alerts", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val isDark = uiSettings.darkMode ?: isSystemInDarkTheme()
     val extended = MaterialTheme.shenryuColors
@@ -226,16 +248,29 @@ fun SettingsScreen(
 
     var showDnsDialog by remember { mutableStateOf(false) }
     var showDiscordDialog by remember { mutableStateOf(false) }
+    var showTitleLangDialog by remember { mutableStateOf(false) }
+    var showIntervalDialog by remember { mutableStateOf(false) }
     var pendingThemeMode by remember { mutableStateOf<Boolean?>(null) }
     var showThemeWarning by remember { mutableStateOf(false) }
     var updateInfo by remember { mutableStateOf<AppUpdater.UpdateRelease?>(null) }
     var whatsNewInfo by remember { mutableStateOf<AppUpdater.UpdateRelease?>(null) }
     var decodedBackup by remember { mutableStateOf<BackupArchive?>(null) }
+    var decodedBackupRawBytes by remember { mutableStateOf<ByteArray?>(null) }
     var backupPreview by remember { mutableStateOf<BackupPreview?>(null) }
-    var isImportingBackup by remember { mutableStateOf(false) }
-    var backupProgress by remember { mutableStateOf<BackupImportProgress?>(null) }
-    var backupResult by remember { mutableStateOf<BackupImportResult?>(null) }
+    var hideRunningBackupDialog by remember { mutableStateOf(false) }
     var backupError by remember { mutableStateOf<String?>(null) }
+    val restoreState by backupRestoreCoordinator.state.collectAsState()
+    var pendingBackupRestoreAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val backupNotificationRequester = rememberNotificationPermissionRequester { _ ->
+        pendingBackupRestoreAction?.invoke()
+        pendingBackupRestoreAction = null
+    }
+    var isSyncingTrackers by remember { mutableStateOf(false) }
+    var trackerSyncProcessed by remember { mutableStateOf(0) }
+    var trackerSyncTotal by remember { mutableStateOf(0) }
+    var trackerSyncTitle by remember { mutableStateOf("") }
+    var trackerSyncResult by remember { mutableStateOf<TrackerSyncResult?>(null) }
+    var isCheckingReleases by remember { mutableStateOf(false) }
 
     val backupPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -243,11 +278,16 @@ fun SettingsScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
-                withContext(Dispatchers.IO) { backupDecoder.decode(uri) }
-            }.onSuccess { archive ->
+                withContext(Dispatchers.IO) {
+                    val bytes = backupDecoder.readBytes(uri)
+                    bytes to backupDecoder.decodeBytes(bytes)
+                }
+            }.onSuccess { (bytes, archive) ->
+                decodedBackupRawBytes = bytes
                 decodedBackup = archive
                 backupPreview = BackupPreview.fromArchive(archive)
-                backupResult = null
+                hideRunningBackupDialog = false
+                backupRestoreCoordinator.clearResult()
                 backupError = null
             }.onFailure { err ->
                 backupError = err.message ?: "Failed to decode backup file"
@@ -271,16 +311,23 @@ fun SettingsScreen(
                     titleContentColor = MaterialTheme.colorScheme.onBackground,
                 ),
                 title = {
-                    Column {
-                        Text(
-                            text = "Settings",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        )
-                    }
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .size(40.dp),
+                    ) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
+                        }
                     }
                 },
             )
@@ -425,6 +472,13 @@ fun SettingsScreen(
 
             item {
                 SettingsGroupCard(title = "Playback, Sync & Network") {
+                    SettingsNavRow(
+                        icon = Icons.Rounded.Translate,
+                        title = "Title Language",
+                        subtitle = general.titleLanguage.label,
+                        onClick = { showTitleLangDialog = true },
+                    )
+                    SettingsDivider()
                     SettingsSwitchRow(
                         icon = Icons.AutoMirrored.Rounded.VolumeUp,
                         title = "Prefer Dubbed Audio",
@@ -469,34 +523,137 @@ fun SettingsScreen(
             }
 
             item {
-                SettingsGroupCard(title = "Backup & Restore") {
+                SettingsGroupCard(title = "Backup & Tracker Sync") {
                     SettingsNavRow(
                         icon = Icons.Rounded.Restore,
-                        title = "Import Backup (.tachibk / .proto.gz)",
-                        subtitle = "Restore read chapters, watched episodes, progress & repos",
-                        onClick = { backupPickerLauncher.launch(arrayOf("*/*")) },
+                        title = if (restoreState.isRunning) {
+                            "Backup Restore Running..."
+                        } else {
+                            "Import Backup (.tachibk / .proto.gz)"
+                        },
+                        subtitle = restoreState.progress?.let { prog ->
+                            if (restoreState.isRunning) {
+                                "Restoring in background (${prog.processed}/${prog.total}): ${prog.currentTitle}"
+                            } else {
+                                null
+                            }
+                        } ?: "Restore read chapters, watched episodes, progress & repos into Room",
+                        onClick = {
+                            if (restoreState.isRunning) {
+                                hideRunningBackupDialog = false
+                            } else {
+                                backupPickerLauncher.launch(arrayOf("*/*"))
+                            }
+                        },
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Sync,
+                        title = "Auto-sync restored/offline data on login",
+                        subtitle = "Upload pending backup or offline entries when AniList connects",
+                        checked = general.autoSyncTrackersOnLogin,
+                    ) { v ->
+                        scope.launch { settingsStore.updateGeneralSettings { it.copy(autoSyncTrackersOnLogin = v) } }
+                    }
+                    SettingsDivider()
+                    val lastSyncText = if (general.lastTrackerSyncMs > 0L) {
+                        "Last synced: ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(general.lastTrackerSyncMs))}"
+                    } else {
+                        "Not synced yet"
+                    }
+                    SettingsNavRow(
+                        icon = Icons.Rounded.Sync,
+                        title = "Sync Library to AniList & MAL Now",
+                        subtitle = if (pendingSyncCount > 0) {
+                            "$pendingSyncCount pending • $lastSyncText"
+                        } else {
+                            "All caught up • $lastSyncText"
+                        },
+                        onClick = {
+                            if (!isAnilistLoggedIn) {
+                                Toast.makeText(context, "Connect AniList first to sync your library", Toast.LENGTH_SHORT).show()
+                                authRepository.launchAnilistLogin(context)
+                            } else if (!isSyncingTrackers) {
+                                isSyncingTrackers = true
+                                trackerSyncProcessed = 0
+                                trackerSyncTotal = 0
+                                trackerSyncTitle = ""
+                                trackerSyncResult = null
+                                scope.launch {
+                                    trackerSyncResult = trackerSyncManager.syncToTrackers(
+                                        onlyPending = pendingSyncCount > 0,
+                                        onProgress = { p, t, title ->
+                                            trackerSyncProcessed = p
+                                            trackerSyncTotal = t
+                                            trackerSyncTitle = title
+                                        },
+                                    )
+                                    isSyncingTrackers = false
+                                }
+                            }
+                        },
                     )
                 }
             }
 
             item {
-                SettingsGroupCard(title = "Subscriptions, Cache & Updates") {
+                SettingsGroupCard(title = "Notifications, Subscriptions & Updates") {
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Notifications,
+                        title = "Library Release Notifications",
+                        subtitle = "Local alerts when Anime episodes or Manga chapters release in your Library",
+                        checked = general.notifyLibraryUpdates,
+                    ) { v ->
+                        if (v) requestNotificationPermission()
+                        scope.launch {
+                            settingsStore.updateGeneralSettings { it.copy(notifyLibraryUpdates = v) }
+                            val enabled = v || general.subscriptionCheckingNotifications
+                            SubscriptionManager.schedule(context, if (enabled) general.subscriptionTimeIndex else 0)
+                        }
+                    }
+                    SettingsDivider()
                     SettingsSwitchRow(
                         icon = Icons.Rounded.Notifications,
                         title = "Subscription Notifications",
-                        subtitle = "Notify when new episodes or chapters drop",
+                        subtitle = "Notify for subscribed source releases",
                         checked = general.subscriptionCheckingNotifications,
                     ) { v ->
-                        scope.launch { settingsStore.updateGeneralSettings { it.copy(subscriptionCheckingNotifications = v) } }
+                        if (v) requestNotificationPermission()
+                        scope.launch {
+                            settingsStore.updateGeneralSettings { it.copy(subscriptionCheckingNotifications = v) }
+                            val enabled = v || general.notifyLibraryUpdates
+                            SubscriptionManager.schedule(context, if (enabled) general.subscriptionTimeIndex else 0)
+                        }
                     }
                     SettingsDivider()
                     SettingsNavRow(
+                        icon = Icons.Rounded.Schedule,
+                        title = "Release Check Interval",
+                        subtitle = SubscriptionManager.intervalLabel(general.subscriptionTimeIndex),
+                        onClick = { showIntervalDialog = true },
+                    )
+                    SettingsDivider()
+                    SettingsNavRow(
                         icon = Icons.Rounded.Refresh,
-                        title = "Check Subscriptions Now",
-                        subtitle = "Poll saved sources for newly released chapters & episodes",
+                        title = if (isCheckingReleases) "Checking Releases..." else "Check for New Releases Now",
+                        subtitle = "Poll library & saved sources for newly released chapters & episodes",
                         onClick = {
-                            SubscriptionManager.schedule(context, general.subscriptionTimeIndex)
-                            Toast.makeText(context, "Subscription schedule refreshed", Toast.LENGTH_SHORT).show()
+                            if (!isCheckingReleases) {
+                                requestNotificationPermission()
+                                isCheckingReleases = true
+                                scope.launch {
+                                    val summary = runCatching {
+                                        withContext(Dispatchers.IO) { libraryReleaseChecker.checkAllReleases(postNotifications = true) }
+                                    }.getOrNull()
+                                    isCheckingReleases = false
+                                    val msg = if (summary != null) {
+                                        "Checked ${summary.checkedCount} titles • ${summary.notificationsPosted} new release alert(s)"
+                                    } else {
+                                        "Release check failed"
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         },
                     )
                     SettingsDivider()
@@ -624,6 +781,96 @@ fun SettingsScreen(
         )
     }
 
+    if (showTitleLangDialog) {
+        AlertDialog(
+            onDismissRequest = { showTitleLangDialog = false },
+            title = { Text("Title Language") },
+            text = {
+                Column {
+                    TitleLanguage.entries.forEach { lang ->
+                        ListItem(
+                            headlineContent = { Text(lang.label) },
+                            trailingContent = {
+                                if (general.titleLanguage == lang) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "Active", tint = MaterialTheme.colorScheme.primary)
+                                }
+                            },
+                            modifier = Modifier.clickable {
+                                scope.launch { settingsStore.updateGeneralSettings { it.copy(titleLanguage = lang) } }
+                                showTitleLangDialog = false
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showTitleLangDialog = false }) { Text("Close") } },
+        )
+    }
+
+    if (showIntervalDialog) {
+        AlertDialog(
+            onDismissRequest = { showIntervalDialog = false },
+            title = { Text("Release Check Interval") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SubscriptionManager.availableIntervals().forEach { (idx, label) ->
+                        ListItem(
+                            headlineContent = { Text(label) },
+                            trailingContent = {
+                                if (general.subscriptionTimeIndex == idx) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "Active", tint = MaterialTheme.colorScheme.primary)
+                                }
+                            },
+                            modifier = Modifier.clickable {
+                                scope.launch {
+                                    settingsStore.updateGeneralSettings { it.copy(subscriptionTimeIndex = idx) }
+                                    val enabled = general.notifyLibraryUpdates || general.subscriptionCheckingNotifications
+                                    SubscriptionManager.schedule(context, if (enabled) idx else 0)
+                                }
+                                showIntervalDialog = false
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showIntervalDialog = false }) { Text("Close") } },
+        )
+    }
+
+    if (isSyncingTrackers || trackerSyncResult != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isSyncingTrackers) trackerSyncResult = null },
+            title = { Text(if (isSyncingTrackers) "Syncing Library..." else "Sync Complete", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val res = trackerSyncResult
+                    if (isSyncingTrackers) {
+                        val frac = if (trackerSyncTotal > 0) trackerSyncProcessed.toFloat() / trackerSyncTotal else 0f
+                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = if (trackerSyncTotal > 0) {
+                                "Syncing $trackerSyncProcessed / $trackerSyncTotal: $trackerSyncTitle"
+                            } else {
+                                "Preparing library entries..."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else if (res != null) {
+                        Text(
+                            text = "Synced: ${res.synced}\nUp to date: ${res.upToDate}\nSkipped / unmatched: ${res.skipped}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (!isSyncingTrackers) {
+                    Button(onClick = { trackerSyncResult = null }) { Text("Done") }
+                }
+            },
+        )
+    }
+
     if (showDnsDialog) {
         AlertDialog(
             onDismissRequest = { showDnsDialog = false },
@@ -700,18 +947,30 @@ fun SettingsScreen(
         )
     }
 
-    if (decodedBackup != null || isImportingBackup || backupResult != null) {
+    val isImportingBackup = restoreState.isRunning
+    val backupProgress = restoreState.progress
+    val backupResult = restoreState.result
+    val backupWorkerError = restoreState.error
+    val showBackupDialog = decodedBackup != null ||
+        (isImportingBackup && !hideRunningBackupDialog) ||
+        backupResult != null ||
+        backupWorkerError != null
+
+    if (showBackupDialog) {
         var syncToTrackers by remember(decodedBackup) { mutableStateOf(true) }
         var importMappings by remember(decodedBackup) { mutableStateOf(true) }
         var importRepos by remember(decodedBackup) { mutableStateOf(true) }
-        var onlyFavorites by remember(decodedBackup) { mutableStateOf(false) }
+        var onlyFavorites by remember(decodedBackup) { mutableStateOf(true) }
 
         AlertDialog(
             onDismissRequest = {
-                if (!isImportingBackup) {
+                if (isImportingBackup) {
+                    hideRunningBackupDialog = true
+                } else {
                     decodedBackup = null
+                    decodedBackupRawBytes = null
                     backupPreview = null
-                    backupResult = null
+                    backupRestoreCoordinator.clearResult()
                 }
             },
             title = {
@@ -719,6 +978,7 @@ fun SettingsScreen(
                     when {
                         isImportingBackup -> "Importing Backup..."
                         backupResult != null -> "Import Complete"
+                        backupWorkerError != null -> "Import Failed"
                         else -> "Backup Preview"
                     },
                     fontWeight = FontWeight.Bold,
@@ -750,6 +1010,11 @@ fun SettingsScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            Text(
+                                text = "Continues in the background and notification shade if you leave this screen.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         currentResult != null -> {
                             Text(
@@ -763,30 +1028,48 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
+                        backupWorkerError != null -> {
+                            Text(
+                                text = backupWorkerError,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                         preview != null -> {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(
-                                        text = "${preview.mangaCount} Manga (${preview.readChaptersCount} read chapters)",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
+                                    BackupStatTile(
+                                        label = "ANIME",
+                                        value = (if (onlyFavorites) preview.libraryAnimeCount else preview.animeCount).toString(),
+                                        modifier = Modifier.weight(1f),
                                     )
-                                    Text(
-                                        text = "${preview.animeCount} Anime (${preview.watchedEpisodesCount} watched episodes)",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
+                                    BackupStatTile(
+                                        label = "MANGA",
+                                        value = (if (onlyFavorites) preview.libraryMangaCount else preview.mangaCount).toString(),
+                                        modifier = Modifier.weight(1f),
                                     )
-                                    Text(
-                                        text = "${preview.repoCount} Extension repositories",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    BackupStatTile(
+                                        label = "REPOS",
+                                        value = preview.repoCount.toString(),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    BackupStatTile(
+                                        label = "READ CH.",
+                                        value = (if (onlyFavorites) preview.libraryReadChaptersCount else preview.readChaptersCount).toString(),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    BackupStatTile(
+                                        label = "WATCHED EP.",
+                                        value = (if (onlyFavorites) preview.libraryWatchedEpisodesCount else preview.watchedEpisodesCount).toString(),
+                                        modifier = Modifier.weight(1f),
                                     )
                                 }
                             }
@@ -794,53 +1077,101 @@ fun SettingsScreen(
                             BackupOptionRow("Sync progress to AniList / MAL", syncToTrackers) { syncToTrackers = it }
                             BackupOptionRow("Save local history & source mappings", importMappings) { importMappings = it }
                             BackupOptionRow("Import extension repositories", importRepos) { importRepos = it }
-                            BackupOptionRow("Favorites only", onlyFavorites) { onlyFavorites = it }
+                            BackupOptionRow("Library items only (exclude non-library history)", onlyFavorites) { onlyFavorites = it }
                         }
                     }
                 }
             },
             confirmButton = {
                 when {
-                    isImportingBackup -> Unit
-                    backupResult != null -> {
+                    isImportingBackup -> {
+                        TextButton(onClick = { hideRunningBackupDialog = true }) {
+                            Text("Run in Background")
+                        }
+                    }
+                    backupResult != null || backupWorkerError != null -> {
                         Button(onClick = {
                             decodedBackup = null
+                            decodedBackupRawBytes = null
                             backupPreview = null
-                            backupResult = null
+                            backupRestoreCoordinator.clearResult()
                         }) { Text("Done") }
                     }
                     else -> {
                         Button(onClick = {
                             val archive = decodedBackup ?: return@Button
-                            isImportingBackup = true
-                            backupProgress = null
-                            scope.launch {
-                                val result = backupImporter.import(
+                            val rawBytes = decodedBackupRawBytes
+                            val options = BackupImportOptions(
+                                syncToTrackers = syncToTrackers,
+                                importSourceMappings = importMappings,
+                                importRepos = importRepos,
+                                onlyFavorites = onlyFavorites,
+                            )
+                            val launchRestore = {
+                                backupRestoreCoordinator.startRestore(
                                     archive = archive,
-                                    options = BackupImportOptions(
-                                        syncToTrackers = syncToTrackers,
-                                        importSourceMappings = importMappings,
-                                        importRepos = importRepos,
-                                        onlyFavorites = onlyFavorites,
-                                    ),
-                                    onProgress = { prog -> backupProgress = prog },
+                                    rawBytes = rawBytes,
+                                    options = options,
                                 )
-                                isImportingBackup = false
-                                backupResult = result
+                                decodedBackup = null
+                                decodedBackupRawBytes = null
+                                backupPreview = null
+                                hideRunningBackupDialog = false
+                            }
+                            if (!LibraryReleaseChecker.hasNotificationPermission(context)) {
+                                pendingBackupRestoreAction = launchRestore
+                                backupNotificationRequester()
+                            } else {
+                                launchRestore()
                             }
                         }) { Text("Start Import") }
                     }
                 }
             },
             dismissButton = {
-                if (!isImportingBackup && backupResult == null) {
+                if (!isImportingBackup && backupResult == null && backupWorkerError == null) {
                     TextButton(onClick = {
                         decodedBackup = null
+                        decodedBackupRawBytes = null
                         backupPreview = null
                     }) { Text("Cancel") }
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun BackupStatTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    val extended = MaterialTheme.shenryuColors
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = value,
+                style = extended.monoStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = label,
+                style = extended.monoStyle.copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -930,7 +1261,7 @@ fun UiSettingsScreen(
                 ) {
                     Text("Default Startup Tab", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Anime" to 0, "Home" to 1, "Manga" to 2).forEach { (label, idx) ->
+                        listOf("Library" to 0, "Updates" to 1, "Browse" to 2, "More" to 3).forEach { (label, idx) ->
                             FilterChip(
                                 selected = ui.defaultStartUpTab == idx,
                                 onClick = { scope.launch { settingsStore.updateUiSettings { it.copy(defaultStartUpTab = idx) } } },
@@ -1438,7 +1769,8 @@ private fun SettingsGroupCard(
         if (title != null) {
             Text(
                 text = title.uppercase(),
-                style = MaterialTheme.typography.labelMedium.copy(
+                style = MaterialTheme.shenryuColors.monoStyle.copy(
+                    fontSize = 11.sp,
                     letterSpacing = 1.1.sp,
                     fontWeight = FontWeight.SemiBold,
                 ),
@@ -1449,7 +1781,7 @@ private fun SettingsGroupCard(
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(content = content)

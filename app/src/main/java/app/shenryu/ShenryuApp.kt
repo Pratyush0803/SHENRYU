@@ -13,6 +13,7 @@ import app.shenryu.core.model.ExtensionImageRequest
 import app.shenryu.core.network.DnsProvider
 import app.shenryu.core.network.NetworkManager
 import app.shenryu.core.storage.SettingsStore
+import app.shenryu.worker.SubscriptionManager
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -73,6 +74,11 @@ class ShenryuApp : Application(), SingletonImageLoader.Factory {
         appScope.launch {
             val general = settingsStore.getGeneralSettings()
             networkManager.rebuild(DnsProvider.fromId(general.dnsProvider))
+            if (general.notifyLibraryUpdates || general.subscriptionCheckingNotifications) {
+                SubscriptionManager.schedule(this@ShenryuApp, general.subscriptionTimeIndex)
+            } else {
+                SubscriptionManager.schedule(this@ShenryuApp, 0)
+            }
         }
     }
 
@@ -124,6 +130,11 @@ class ShenryuApp : Application(), SingletonImageLoader.Factory {
                     "Subscription Checking",
                     NotificationManager.IMPORTANCE_MIN,
                 ),
+                NotificationChannel(
+                    CHANNEL_BACKUP,
+                    "Backup & Sync",
+                    NotificationManager.IMPORTANCE_LOW,
+                ),
             )
             channels.forEach { nm.createNotificationChannel(it) }
         }
@@ -133,5 +144,6 @@ class ShenryuApp : Application(), SingletonImageLoader.Factory {
         const val CHANNEL_SUBSCRIPTIONS = "shenryu_subscriptions"
         const val CHANNEL_DOWNLOADS = "shenryu_downloads"
         const val CHANNEL_SUBSCRIPTION_CHECK = "shenryu_subscription_checking"
+        const val CHANNEL_BACKUP = "shenryu_backup"
     }
 }

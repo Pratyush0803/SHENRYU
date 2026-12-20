@@ -19,10 +19,12 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,10 +39,14 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
@@ -58,6 +64,7 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.VideoSettings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -66,6 +73,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -87,6 +95,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -112,8 +121,11 @@ import androidx.media3.ui.PlayerView
 import app.shenryu.core.model.VideoType
 import app.shenryu.core.network.NetworkDefaults
 import app.shenryu.core.network.NetworkManager
+import app.shenryu.core.storage.AppGeneralSettings
 import app.shenryu.core.storage.PlayerSettings
+import app.shenryu.core.storage.SettingsStore
 import app.shenryu.data.metadata.AniSkipApi
+import app.shenryu.ui.theme.LocalTitleLanguage
 import app.shenryu.ui.theme.SHENRYUTheme
 import app.shenryu.ui.theme.shenryuColors
 import app.shenryu.worker.VideoDownloadHelper
@@ -131,6 +143,7 @@ class VideoPlayerActivity : ComponentActivity() {
 
     private val viewModel: VideoPlayerViewModel by viewModel()
     private val networkManager: NetworkManager by inject()
+    private val settingsStore: SettingsStore by inject()
     private var inPipMode by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -143,7 +156,8 @@ class VideoPlayerActivity : ComponentActivity() {
         viewModel.initFromHandoff()
 
         setContent {
-            SHENRYUTheme(darkTheme = true) {
+            val generalSettings by settingsStore.generalSettings.collectAsStateWithLifecycle(initialValue = AppGeneralSettings())
+            SHENRYUTheme(darkTheme = true, titleLanguage = generalSettings.titleLanguage) {
                 VideoPlayerScreen(
                     viewModel = viewModel,
                     networkManager = networkManager,
@@ -226,6 +240,7 @@ private fun VideoPlayerScreen(
     var showServerSheet by remember { mutableStateOf(false) }
     var showSubSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var showUpNextSheet by remember { mutableStateOf(false) }
 
     var isPlaying by remember { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
@@ -444,17 +459,47 @@ private fun VideoPlayerScreen(
         }
 
         if (!inPipMode && activeStamp != null && settings.showTimeStampButton) {
-            Button(
+            val stampSec = (activeStamp.interval.endTime - activeStamp.interval.startTime)
+                .roundToInt()
+                .coerceAtLeast(1)
+            Surface(
                 onClick = { exoPlayer.seekTo((activeStamp.interval.endTime * 1000.0).toLong()) },
+                shape = CircleShape,
+                color = ComposeColor(0xE6231F17),
+                border = BorderStroke(1.dp, MaterialTheme.shenryuColors.dragonGold.copy(alpha = 0.72f)),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 24.dp, bottom = 92.dp),
+                    .padding(end = 24.dp, bottom = if (showHud) 124.dp else 28.dp),
             ) {
-                Text("Skip ${activeStamp.displayType()}")
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FastForward,
+                        contentDescription = null,
+                        tint = MaterialTheme.shenryuColors.dragonGold,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Skip ${activeStamp.displayType()} +${stampSec}s",
+                        color = MaterialTheme.shenryuColors.dragonGold,
+                        style = MaterialTheme.shenryuColors.monoStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                    )
+                }
             }
         }
 
         if (!inPipMode) {
+            val sumiOverlay = ComposeColor(0xD914120E)
+            val sumiChip = ComposeColor(0xE6231F17)
+            val sumiBorder = ComposeColor(0xFF443D32)
+            val extended = MaterialTheme.shenryuColors
+            val creamText = ComposeColor(0xFFF3ECE0)
+            val qualityBadge = video?.quality?.let { "${it}p" } ?: "Auto"
+            val activeSubLabel = subtitle?.language ?: if (selectedEmbeddedKey != null) "CC" else "Off"
+
             AnimatedVisibility(
                 visible = showHud,
                 enter = fadeIn(),
@@ -470,11 +515,12 @@ private fun VideoPlayerScreen(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = ComposeColor.Black.copy(alpha = 0.65f),
-                            modifier = Modifier.align(Alignment.TopEnd),
+                            color = sumiChip,
+                            border = BorderStroke(1.dp, sumiBorder),
+                            modifier = Modifier.align(Alignment.TopEnd).size(42.dp),
                         ) {
                             IconButton(onClick = { isLocked = false }) {
-                                Icon(Icons.Rounded.Lock, contentDescription = "Unlock", tint = ComposeColor.White)
+                                Icon(Icons.Rounded.Lock, contentDescription = "Unlock", tint = extended.dragonGold)
                             }
                         }
                     }
@@ -482,12 +528,12 @@ private fun VideoPlayerScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(ComposeColor.Black.copy(alpha = 0.42f))
+                            .background(ComposeColor.Black.copy(alpha = 0.48f))
                             .systemBarsPadding()
-                            .padding(16.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        // Top bar
+                        // Top bar (Stitch Video Player — Sumi Dark)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -495,51 +541,96 @@ private fun VideoPlayerScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                IconButton(onClick = onBack) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = ComposeColor.White)
+                                Surface(
+                                    shape = CircleShape,
+                                    color = sumiChip,
+                                    border = BorderStroke(1.dp, sumiBorder),
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    IconButton(onClick = onBack) {
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = creamText, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = extended.dragonGold.copy(alpha = 0.2f),
+                                    border = BorderStroke(1.dp, extended.dragonGold.copy(alpha = 0.5f)),
+                                ) {
+                                    Text(
+                                        text = "EP ${state.currentEpisode?.number ?: "-"}",
+                                        style = extended.monoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                        color = extended.dragonGold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
                                 }
                                 Column {
+                                    val titleLang = LocalTitleLanguage.current
                                     Text(
-                                        text = state.media?.userPreferredName.orEmpty(),
+                                        text = state.media?.displayTitle(titleLang).orEmpty(),
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = ComposeColor.White,
+                                        color = creamText,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "Episode ${state.currentEpisode?.number ?: ""}${state.currentEpisode?.title?.let { " — $it" } ?: ""}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = ComposeColor.White.copy(alpha = 0.78f),
+                                        text = listOfNotNull(
+                                            state.currentEpisode?.title?.takeIf { it.isNotBlank() },
+                                            qualityBadge,
+                                            state.servers.getOrNull(state.currentServerIndex)?.serverName,
+                                        ).joinToString(" • ").ifBlank { "Now Playing" },
+                                        style = extended.monoStyle.copy(fontSize = 11.sp),
+                                        color = creamText.copy(alpha = 0.72f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
-                            Row {
-                                IconButton(onClick = { showServerSheet = true }) {
-                                    Icon(Icons.Rounded.VideoSettings, contentDescription = "Quality / Server", tint = ComposeColor.White)
-                                }
-                                IconButton(onClick = { showSubSheet = true }) {
-                                    Icon(Icons.Rounded.Subtitles, contentDescription = "Subtitles", tint = ComposeColor.White)
-                                }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                PlayerCircleButton(
+                                    icon = Icons.Rounded.VideoSettings,
+                                    contentDescription = "Quality / Server",
+                                    tint = creamText,
+                                    bgColor = sumiChip,
+                                    borderColor = sumiBorder,
+                                    onClick = { showServerSheet = true },
+                                )
+                                PlayerCircleButton(
+                                    icon = Icons.Rounded.Subtitles,
+                                    contentDescription = "Subtitles",
+                                    tint = if (activeSubLabel != "Off") extended.dragonGold else creamText,
+                                    bgColor = sumiChip,
+                                    borderColor = sumiBorder,
+                                    onClick = { showSubSheet = true },
+                                )
                                 if (video != null) {
-                                    IconButton(onClick = {
-                                        VideoDownloadHelper.startDownload(
-                                            context = context,
-                                            title = "${state.media?.userPreferredName} Ep ${state.currentEpisode?.number}",
-                                            video = video,
-                                            subtitle = subtitle,
-                                        )
-                                    }) {
-                                        Icon(Icons.Rounded.Download, contentDescription = "Download", tint = ComposeColor.White)
-                                    }
+                                    PlayerCircleButton(
+                                        icon = Icons.Rounded.Download,
+                                        contentDescription = "Download",
+                                        tint = creamText,
+                                        bgColor = sumiChip,
+                                        borderColor = sumiBorder,
+                                        onClick = {
+                                            VideoDownloadHelper.startDownload(
+                                                context = context,
+                                                title = "${state.media?.displayTitle()} Ep ${state.currentEpisode?.number}",
+                                                video = video,
+                                                subtitle = subtitle,
+                                            )
+                                        },
+                                    )
                                 }
                                 if (settings.pip) {
-                                    IconButton(onClick = onEnterPip) {
-                                        Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "PiP", tint = ComposeColor.White)
-                                    }
+                                    PlayerCircleButton(
+                                        icon = Icons.Rounded.PictureInPictureAlt,
+                                        contentDescription = "PiP",
+                                        tint = creamText,
+                                        bgColor = sumiChip,
+                                        borderColor = sumiBorder,
+                                        onClick = onEnterPip,
+                                    )
                                 }
                             }
                         }
@@ -550,89 +641,184 @@ private fun VideoPlayerScreen(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(
-                                onClick = { viewModel.switchEpisode(-1) },
+                            PlayerCircleButton(
+                                icon = Icons.Rounded.SkipPrevious,
+                                contentDescription = "Previous Episode",
+                                tint = creamText.copy(alpha = if (state.currentEpisodeIndex > 0) 1f else 0.35f),
+                                bgColor = sumiChip,
+                                borderColor = sumiBorder,
+                                size = 44.dp,
+                                iconSize = 24.dp,
                                 enabled = state.currentEpisodeIndex > 0,
-                            ) {
-                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Episode", tint = ComposeColor.White, modifier = Modifier.size(34.dp))
-                            }
-                            IconButton(onClick = {
-                                exoPlayer.seekTo((exoPlayer.currentPosition - settings.seekTime * 1000L).coerceAtLeast(0L))
-                            }) {
-                                Icon(Icons.Rounded.FastRewind, contentDescription = "Rewind", tint = ComposeColor.White, modifier = Modifier.size(34.dp))
-                            }
+                                onClick = { viewModel.switchEpisode(-1) },
+                            )
+                            PlayerCircleButton(
+                                icon = Icons.Rounded.FastRewind,
+                                contentDescription = "Rewind",
+                                tint = creamText,
+                                bgColor = sumiChip,
+                                borderColor = sumiBorder,
+                                size = 48.dp,
+                                iconSize = 26.dp,
+                                onClick = {
+                                    exoPlayer.seekTo((exoPlayer.currentPosition - settings.seekTime * 1000L).coerceAtLeast(0L))
+                                },
+                            )
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.shenryuColors.dragonGold,
-                                modifier = Modifier.size(64.dp),
+                                color = extended.dragonGold,
+                                modifier = Modifier.size(68.dp),
                             ) {
                                 IconButton(onClick = { if (isPlaying) exoPlayer.pause() else exoPlayer.play() }) {
                                     Icon(
                                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                         contentDescription = "Play/Pause",
-                                        tint = MaterialTheme.shenryuColors.sumiInk,
+                                        tint = ComposeColor(0xFF14120E),
                                         modifier = Modifier.size(36.dp),
                                     )
                                 }
                             }
-                            IconButton(onClick = {
-                                exoPlayer.seekTo((exoPlayer.currentPosition + settings.seekTime * 1000L).coerceAtMost(durationMs))
-                            }) {
-                                Icon(Icons.Rounded.FastForward, contentDescription = "Forward", tint = ComposeColor.White, modifier = Modifier.size(34.dp))
-                            }
-                            IconButton(
-                                onClick = { viewModel.switchEpisode(1) },
+                            PlayerCircleButton(
+                                icon = Icons.Rounded.FastForward,
+                                contentDescription = "Forward",
+                                tint = creamText,
+                                bgColor = sumiChip,
+                                borderColor = sumiBorder,
+                                size = 48.dp,
+                                iconSize = 26.dp,
+                                onClick = {
+                                    exoPlayer.seekTo((exoPlayer.currentPosition + settings.seekTime * 1000L).coerceAtMost(durationMs))
+                                },
+                            )
+                            PlayerCircleButton(
+                                icon = Icons.Rounded.SkipNext,
+                                contentDescription = "Next Episode",
+                                tint = creamText.copy(alpha = if (state.currentEpisodeIndex < state.episodes.lastIndex) 1f else 0.35f),
+                                bgColor = sumiChip,
+                                borderColor = sumiBorder,
+                                size = 44.dp,
+                                iconSize = 24.dp,
                                 enabled = state.currentEpisodeIndex < state.episodes.lastIndex,
-                            ) {
-                                Icon(Icons.Rounded.SkipNext, contentDescription = "Next Episode", tint = ComposeColor.White, modifier = Modifier.size(34.dp))
-                            }
+                                onClick = { viewModel.switchEpisode(1) },
+                            )
                         }
 
-                        // Bottom timeline + tools
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                        // Bottom timeline + Sumi pill toolbar
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = sumiOverlay,
+                            border = BorderStroke(1.dp, sumiBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text(formatMs(currentPositionMs), color = ComposeColor.White, style = MaterialTheme.typography.labelSmall)
-                                Slider(
-                                    value = if (durationMs > 0L) currentPositionMs.toFloat() / durationMs.toFloat() else 0f,
-                                    onValueChange = { frac ->
-                                        exoPlayer.seekTo((frac * durationMs).toLong())
-                                    },
-                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                                )
-                                Text(formatMs(durationMs), color = ComposeColor.White, style = MaterialTheme.typography.labelSmall)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row {
-                                    TextButton(onClick = {
-                                        exoPlayer.seekTo((exoPlayer.currentPosition + settings.skipTime * 1000L).coerceAtMost(durationMs))
-                                    }) {
-                                        Icon(Icons.Rounded.Forward30, contentDescription = null, tint = ComposeColor.White)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("+${settings.skipTime}s", color = ComposeColor.White)
-                                    }
-                                    TextButton(onClick = { showSpeedSheet = true }) {
-                                        Icon(Icons.Rounded.Speed, contentDescription = null, tint = ComposeColor.White)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("${currentSpeed}x", color = ComposeColor.White)
-                                    }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        formatMs(currentPositionMs),
+                                        color = creamText,
+                                        style = extended.monoStyle.copy(fontSize = 11.sp),
+                                    )
+                                    Slider(
+                                        value = if (durationMs > 0L) currentPositionMs.toFloat() / durationMs.toFloat() else 0f,
+                                        onValueChange = { frac ->
+                                            exoPlayer.seekTo((frac * durationMs).toLong())
+                                        },
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = extended.dragonGold,
+                                            activeTrackColor = extended.dragonGold,
+                                            inactiveTrackColor = sumiBorder,
+                                        ),
+                                        modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                                    )
+                                    Text(
+                                        formatMs(durationMs),
+                                        color = creamText.copy(alpha = 0.75f),
+                                        style = extended.monoStyle.copy(fontSize = 11.sp),
+                                    )
                                 }
-                                Row {
-                                    IconButton(onClick = { resizeMode = (resizeMode + 1) % 3 }) {
-                                        Icon(Icons.Rounded.AspectRatio, contentDescription = "Resize", tint = ComposeColor.White)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    PlayerQuickPill(
+                                        label = "+${settings.skipTime}s",
+                                        icon = Icons.Rounded.Forward30,
+                                        highlighted = false,
+                                        bgColor = sumiChip,
+                                        borderColor = sumiBorder,
+                                        textColor = creamText,
+                                        onClick = {
+                                            exoPlayer.seekTo((exoPlayer.currentPosition + settings.skipTime * 1000L).coerceAtMost(durationMs))
+                                        },
+                                    )
+                                    PlayerQuickPill(
+                                        label = "${currentSpeed}x",
+                                        icon = Icons.Rounded.Speed,
+                                        highlighted = currentSpeed != 1f,
+                                        bgColor = sumiChip,
+                                        borderColor = sumiBorder,
+                                        textColor = creamText,
+                                        onClick = { showSpeedSheet = true },
+                                    )
+                                    PlayerQuickPill(
+                                        label = "CC: $activeSubLabel",
+                                        icon = Icons.Rounded.Subtitles,
+                                        highlighted = activeSubLabel != "Off",
+                                        bgColor = sumiChip,
+                                        borderColor = sumiBorder,
+                                        textColor = creamText,
+                                        onClick = { showSubSheet = true },
+                                    )
+                                    if (state.episodes.size > 1) {
+                                        PlayerQuickPill(
+                                            label = "Up Next",
+                                            icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                            highlighted = false,
+                                            bgColor = sumiChip,
+                                            borderColor = sumiBorder,
+                                            textColor = creamText,
+                                            onClick = { showUpNextSheet = true },
+                                        )
                                     }
-                                    IconButton(onClick = onToggleOrientation) {
-                                        Icon(Icons.Rounded.ScreenRotation, contentDescription = "Rotate", tint = ComposeColor.White)
-                                    }
-                                    IconButton(onClick = { isLocked = true }) {
-                                        Icon(Icons.Rounded.LockOpen, contentDescription = "Lock", tint = ComposeColor.White)
-                                    }
+                                    PlayerQuickPill(
+                                        label = when (resizeMode) {
+                                            1 -> "Zoom"
+                                            2 -> "Fill"
+                                            else -> "Fit"
+                                        },
+                                        icon = Icons.Rounded.AspectRatio,
+                                        highlighted = false,
+                                        bgColor = sumiChip,
+                                        borderColor = sumiBorder,
+                                        textColor = creamText,
+                                        onClick = { resizeMode = (resizeMode + 1) % 3 },
+                                    )
+                                    PlayerQuickPill(
+                                        label = "Rotate",
+                                        icon = Icons.Rounded.ScreenRotation,
+                                        highlighted = false,
+                                        bgColor = sumiChip,
+                                        borderColor = sumiBorder,
+                                        textColor = creamText,
+                                        onClick = onToggleOrientation,
+                                    )
+                                    PlayerQuickPill(
+                                        label = "Lock",
+                                        icon = Icons.Rounded.LockOpen,
+                                        highlighted = false,
+                                        bgColor = sumiChip,
+                                        borderColor = sumiBorder,
+                                        textColor = creamText,
+                                        onClick = { isLocked = true },
+                                    )
                                 }
                             }
                         }
@@ -754,10 +940,16 @@ private fun VideoPlayerScreen(
     if (showSpeedSheet) {
         ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text("Playback Speed", style = MaterialTheme.typography.titleMedium)
+                Text("Playback Speed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
                 speeds.forEach { spd ->
                     ListItem(
                         headlineContent = { Text("${spd}x") },
+                        trailingContent = {
+                            if (currentSpeed == spd) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.shenryuColors.dragonGold)
+                            }
+                        },
                         modifier = Modifier.clickable {
                             currentSpeed = spd
                             exoPlayer.playbackParameters = PlaybackParameters(spd)
@@ -766,6 +958,105 @@ private fun VideoPlayerScreen(
                     )
                 }
             }
+        }
+    }
+
+    if (showUpNextSheet) {
+        ModalBottomSheet(onDismissRequest = { showUpNextSheet = false }) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text("Episodes Queue", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.fillMaxWidth().height(300.dp)) {
+                    itemsIndexed(state.episodes) { idx, ep ->
+                        val active = idx == state.currentEpisodeIndex
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    text = "EP ${ep.number}${ep.title?.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""}",
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (active) MaterialTheme.shenryuColors.dragonGold else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            supportingContent = if (ep.isFiller) {
+                                { Text("Filler", style = MaterialTheme.shenryuColors.monoStyle.copy(fontSize = 10.sp)) }
+                            } else null,
+                            trailingContent = {
+                                if (active) {
+                                    Text("Playing", style = MaterialTheme.shenryuColors.monoStyle.copy(fontSize = 11.sp), color = MaterialTheme.shenryuColors.dragonGold)
+                                }
+                            },
+                            modifier = Modifier.clickable {
+                                viewModel.switchEpisode(idx - state.currentEpisodeIndex)
+                                showUpNextSheet = false
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerCircleButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tint: ComposeColor,
+    bgColor: ComposeColor,
+    borderColor: ComposeColor,
+    size: androidx.compose.ui.unit.Dp = 40.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 20.dp,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.size(size),
+    ) {
+        IconButton(onClick = onClick, enabled = enabled) {
+            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(iconSize))
+        }
+    }
+}
+
+@Composable
+private fun PlayerQuickPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    highlighted: Boolean,
+    bgColor: ComposeColor,
+    borderColor: ComposeColor,
+    textColor: ComposeColor,
+    onClick: () -> Unit,
+) {
+    val gold = MaterialTheme.shenryuColors.dragonGold
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (highlighted) gold.copy(alpha = 0.22f) else bgColor,
+        border = BorderStroke(1.dp, if (highlighted) gold.copy(alpha = 0.65f) else borderColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (highlighted) gold else textColor,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.shenryuColors.monoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                color = if (highlighted) gold else textColor,
+                maxLines = 1,
+            )
         }
     }
 }

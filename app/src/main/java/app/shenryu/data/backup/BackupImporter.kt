@@ -1,8 +1,15 @@
 package app.shenryu.data.backup
 
+import app.shenryu.core.model.AnimeInfo
+import app.shenryu.core.model.BackupSourceMapping
+import app.shenryu.core.model.MangaInfo
 import app.shenryu.core.model.Media
+import app.shenryu.core.model.Selected
 import app.shenryu.core.model.ShowResponse
+import app.shenryu.core.storage.ItemProgressStore
+import app.shenryu.core.storage.LocalLibraryStore
 import app.shenryu.core.storage.ShowCacheStore
+import kotlin.math.absoluteValue
 import app.shenryu.data.repository.AuthRepository
 import app.shenryu.data.repository.MediaRepository
 import app.shenryu.parsers.extensions.DynamicAnimeExtensionAdapter
@@ -21,14 +28,27 @@ data class BackupPreview(
     val readChaptersCount: Int,
     val watchedEpisodesCount: Int,
     val repoCount: Int,
+    val libraryMangaCount: Int = mangaCount,
+    val libraryAnimeCount: Int = animeCount,
+    val libraryReadChaptersCount: Int = readChaptersCount,
+    val libraryWatchedEpisodesCount: Int = watchedEpisodesCount,
+    val categoryCount: Int = 0,
 ) {
     companion object {
         fun fromArchive(archive: BackupArchive): BackupPreview {
+            val favManga = archive.manga.filter { it.favorite }
+            val favAnime = archive.anime.filter { it.favorite }
             val readChapters = archive.manga.sumOf { entry -> entry.chapters.count { it.read } }
             val watchedEpisodes = archive.anime.sumOf { entry -> entry.episodes.count { it.seen } }
+            val favReadChapters = favManga.sumOf { entry -> entry.chapters.count { it.read } }
+            val favWatchedEpisodes = favAnime.sumOf { entry -> entry.episodes.count { it.seen } }
             val repoUrls = buildSet {
                 archive.mangaRepos.forEach { if (it.baseUrl.isNotBlank()) add(it.baseUrl.trim()) }
                 archive.animeStores.forEach { if (it.indexUrl.isNotBlank()) add(it.indexUrl.trim()) }
+            }
+            val categoryNames = buildSet {
+                archive.categories.forEach { if (it.name.isNotBlank()) add(it.name.trim().lowercase()) }
+                archive.animeCategories.forEach { if (it.name.isNotBlank()) add(it.name.trim().lowercase()) }
             }
             return BackupPreview(
                 mangaCount = archive.manga.size,
@@ -36,6 +56,11 @@ data class BackupPreview(
                 readChaptersCount = readChapters,
                 watchedEpisodesCount = watchedEpisodes,
                 repoCount = repoUrls.size,
+                libraryMangaCount = favManga.size,
+                libraryAnimeCount = favAnime.size,
+                libraryReadChaptersCount = favReadChapters,
+                libraryWatchedEpisodesCount = favWatchedEpisodes,
+                categoryCount = categoryNames.size,
             )
         }
     }
@@ -45,7 +70,7 @@ data class BackupImportOptions(
     val syncToTrackers: Boolean = true,
     val importSourceMappings: Boolean = true,
     val importRepos: Boolean = true,
-    val onlyFavorites: Boolean = false,
+    val onlyFavorites: Boolean = true,
 )
 
 data class BackupImportProgress(
@@ -82,6 +107,8 @@ class BackupImporter(
     private val extensionRepoClient: ExtensionRepoClient,
     private val extensionManager: ExtensionManager,
     private val cacheStore: ShowCacheStore,
+    private val localLibraryStore: LocalLibraryStore,
+    private val itemProgressStore: ItemProgressStore,
 ) {
     suspend fun import(
         archive: BackupArchive,
@@ -107,16 +134,49 @@ class BackupImporter(
         val animeEntries = if (options.onlyFavorites) archive.anime.filter { it.favorite } else archive.anime
         val total = mangaEntries.size + animeEntries.size
 
-        val mangaParsersById = extensionManager.mangaParsers.value
-            .filterIsInstance<DynamicMangaExtensionAdapter>()
-            .associateBy { it.sourceId }
-        val animeParsersById = extensionManager.animeParsers.value
-            .filterIsInstance<DynamicAnimeExtensionAdapter>()
-            .associateBy { it.sourceId }
+        val mangaParsersList = extensionManager.mangaParsers.value
+        val animeParsersList = extensionManager.animeParsers.value
+        val mangaSourceNames = archive.sources.associate { it.sourceId to it.name }
+        val animeSourceNames = archive.animeSources.associate { it.sourceId to it.name }
+
+        val mangaCategoryMap = importArchiveCategories(archive.categories)
+        val animeCategoryMap = importArchiveCategories(archive.animeCategories)
 
         val canSyncAnilist = options.syncToTrackers && authRepository.isAnilistLoggedIn.first()
         val existingLocal = cacheStore.load<List<ImportedLibraryEntry>>(IMPORTED_LIBRARY_KEY).orEmpty()
         val localMap = existingLocal.associateBy { "${it.mediaType}:${it.sourceId}:${it.url}" }.toMutableMap()
+
+        if (options.onlyFavorites) {
+            val staleKeys = localMap.entries
+                .filter { !it.value.favorite }
+                .map { it.key }
+            staleKeys.forEach { key ->
+                localMap.remove(key)?.let { stale ->
+                    val staleId = stale.mediaId ?: -((stale.url.hashCode().absoluteValue).coerceAtLeast(1))
+                    val isAnime = stale.mediaType.equals("ANIME", ignoreCase = true)
+                    val roomEntry = localLibraryStore.getEntry(isAnime, staleId)
+                    if (roomEntry != null && !roomEntry.isFav) {
+                        localLibraryStore.removeEntry(isAnime, staleId)
+                    }
+                }
+            }
+            for (nonFav in archive.manga.filter { !it.favorite }) {
+                localMap.remove("MANGA:${nonFav.source}:${nonFav.url}")
+                val fallbackId = -((nonFav.url.hashCode().absoluteValue).coerceAtLeast(1))
+                val roomEntry = localLibraryStore.getEntry(false, fallbackId)
+                if (roomEntry != null && !roomEntry.isFav) {
+                    localLibraryStore.removeEntry(false, fallbackId)
+                }
+            }
+            for (nonFav in archive.anime.filter { !it.favorite }) {
+                localMap.remove("ANIME:${nonFav.source}:${nonFav.url}")
+                val fallbackId = -((nonFav.url.hashCode().absoluteValue).coerceAtLeast(1))
+                val roomEntry = localLibraryStore.getEntry(true, fallbackId)
+                if (roomEntry != null && !roomEntry.isFav) {
+                    localLibraryStore.removeEntry(true, fallbackId)
+                }
+            }
+        }
 
         var processed = 0
         var syncedToTrackers = 0
@@ -128,7 +188,15 @@ class BackupImporter(
             onProgress(BackupImportProgress(processed, total, entry.title))
 
             val progress = computeMangaProgress(entry)
-            val status = resolveTargetStatus(entry.tracking, entry.status, progress)
+            val resolvedCats = resolveEntryCategories(entry.categories, mangaCategoryMap)
+            val status = resolveTargetStatus(
+                tracking = entry.tracking,
+                entryStatus = entry.status,
+                progress = progress,
+                categoryNames = resolvedCats.names,
+                totalParts = entry.chapters.size,
+                completedParts = entry.chapters.count { it.read },
+            )
             val media = resolveMedia(
                 type = "MANGA",
                 title = entry.title,
@@ -147,35 +215,106 @@ class BackupImporter(
                 favorite = entry.favorite,
             )
 
-            if (media != null && options.importSourceMappings) {
-                mangaParsersById[entry.source]?.let { parser ->
+            val targetMediaId = media?.id ?: -((entry.url.hashCode().absoluteValue).coerceAtLeast(1))
+            itemProgressStore.importBackupChapters(targetMediaId, entry.chapters)
+
+            if (options.importSourceMappings) {
+                val sourceName = mangaSourceNames[entry.source]
+                mediaRepository.saveBackupSourceMapping(
+                    isAnime = false,
+                    mediaId = targetMediaId,
+                    mapping = BackupSourceMapping(
+                        sourceId = entry.source,
+                        sourceName = sourceName,
+                        showUrl = entry.url,
+                        title = entry.title,
+                        thumbnailUrl = entry.thumbnailUrl,
+                        isAnime = false,
+                    ),
+                )
+                val matchedIdx = mangaParsersList.indexOfFirst {
+                    (it as? DynamicMangaExtensionAdapter)?.sourceId == entry.source
+                }.takeIf { it >= 0 }
+                    ?: sourceName?.let { sName ->
+                        mangaParsersList.indexOfFirst { it.name.equals(sName, ignoreCase = true) }
+                    }?.takeIf { it >= 0 }
+                if (matchedIdx != null) {
+                    val parser = mangaParsersList[matchedIdx]
                     parser.saveShowResponse(
-                        mediaId = media.id,
+                        mediaId = targetMediaId,
                         response = ShowResponse(
                             name = entry.title,
                             link = entry.url,
                             coverUrl = entry.thumbnailUrl.orEmpty(),
+                            extra = mapOf("title" to entry.title),
                         ),
+                        selected = true,
+                    )
+                    mediaRepository.saveSelected(
+                        mediaId = targetMediaId,
+                        selected = Selected(
+                            source = matchedIdx,
+                            sourceId = entry.source,
+                            sourceName = parser.name,
+                            manualOverride = false,
+                        ),
+                        isAnime = false,
                     )
                 }
             }
 
             if (media == null) {
+                val fallbackId = targetMediaId
+                val fallbackMedia = Media(
+                    id = fallbackId,
+                    name = entry.title,
+                    userPreferredName = entry.title,
+                    cover = entry.thumbnailUrl,
+                    userProgress = progress,
+                    userStatus = status,
+                    isFav = entry.favorite,
+                    manga = MangaInfo(),
+                )
+                localLibraryStore.addOrUpdateEntry(
+                    media = fallbackMedia,
+                    status = status,
+                    progress = progress,
+                    isFav = entry.favorite,
+                    categoryIds = resolvedCats.customCategoryIds.ifEmpty { null },
+                    pendingTrackerSync = true,
+                )
                 skippedOrFailed++
                 continue
             }
 
             if (canSyncAnilist && shouldAdvanceTracker(media, progress)) {
-                val ok = runCatching {
-                    mediaRepository.saveListEntry(
+                val synced = runCatching {
+                    mediaRepository.syncRemoteEntry(
                         media = media,
                         progress = progress,
                         status = status,
                     )
                 }.getOrDefault(false)
-                if (ok) syncedToTrackers++ else matchedLocally++
+                localLibraryStore.addOrUpdateEntry(
+                    media = media,
+                    status = status,
+                    progress = progress,
+                    isFav = entry.favorite,
+                    categoryIds = resolvedCats.customCategoryIds.ifEmpty { null },
+                    pendingTrackerSync = !synced,
+                )
+                if (synced) syncedToTrackers++ else matchedLocally++
                 delay(TRACKER_RATE_LIMIT_MS)
             } else {
+                val alreadyUpToDateRemotely = canSyncAnilist && !shouldAdvanceTracker(media, progress)
+                localLibraryStore.addOrUpdateEntry(
+                    media = media,
+                    status = status,
+                    progress = maxOf(progress, media.userProgress ?: 0),
+                    isFav = entry.favorite,
+                    categoryIds = resolvedCats.customCategoryIds.ifEmpty { null },
+                    pendingTrackerSync = !alreadyUpToDateRemotely,
+                )
                 matchedLocally++
             }
         }
@@ -185,7 +324,15 @@ class BackupImporter(
             onProgress(BackupImportProgress(processed, total, entry.title))
 
             val progress = computeAnimeProgress(entry)
-            val status = resolveTargetStatus(entry.tracking, entry.status, progress)
+            val resolvedCats = resolveEntryCategories(entry.categories, animeCategoryMap)
+            val status = resolveTargetStatus(
+                tracking = entry.tracking,
+                entryStatus = entry.status,
+                progress = progress,
+                categoryNames = resolvedCats.names,
+                totalParts = entry.episodes.size,
+                completedParts = entry.episodes.count { it.seen },
+            )
             val media = resolveMedia(
                 type = "ANIME",
                 title = entry.title,
@@ -204,40 +351,112 @@ class BackupImporter(
                 favorite = entry.favorite,
             )
 
-            if (media != null && options.importSourceMappings) {
-                animeParsersById[entry.source]?.let { parser ->
+            val targetMediaId = media?.id ?: -((entry.url.hashCode().absoluteValue).coerceAtLeast(1))
+            itemProgressStore.importBackupEpisodes(targetMediaId, entry.episodes)
+
+            if (options.importSourceMappings) {
+                val sourceName = animeSourceNames[entry.source]
+                mediaRepository.saveBackupSourceMapping(
+                    isAnime = true,
+                    mediaId = targetMediaId,
+                    mapping = BackupSourceMapping(
+                        sourceId = entry.source,
+                        sourceName = sourceName,
+                        showUrl = entry.url,
+                        title = entry.title,
+                        thumbnailUrl = entry.thumbnailUrl,
+                        isAnime = true,
+                    ),
+                )
+                val matchedIdx = animeParsersList.indexOfFirst {
+                    (it as? DynamicAnimeExtensionAdapter)?.sourceId == entry.source
+                }.takeIf { it >= 0 }
+                    ?: sourceName?.let { sName ->
+                        animeParsersList.indexOfFirst { it.name.equals(sName, ignoreCase = true) }
+                    }?.takeIf { it >= 0 }
+                if (matchedIdx != null) {
+                    val parser = animeParsersList[matchedIdx]
                     parser.saveShowResponse(
-                        mediaId = media.id,
+                        mediaId = targetMediaId,
                         response = ShowResponse(
                             name = entry.title,
                             link = entry.url,
                             coverUrl = entry.thumbnailUrl.orEmpty(),
+                            extra = mapOf("title" to entry.title),
                         ),
+                        selected = true,
+                    )
+                    mediaRepository.saveSelected(
+                        mediaId = targetMediaId,
+                        selected = Selected(
+                            source = matchedIdx,
+                            sourceId = entry.source,
+                            sourceName = parser.name,
+                            manualOverride = false,
+                        ),
+                        isAnime = true,
                     )
                 }
             }
 
             if (media == null) {
+                val fallbackId = targetMediaId
+                val fallbackMedia = Media(
+                    id = fallbackId,
+                    name = entry.title,
+                    userPreferredName = entry.title,
+                    cover = entry.thumbnailUrl,
+                    userProgress = progress,
+                    userStatus = status,
+                    isFav = entry.favorite,
+                    anime = AnimeInfo(),
+                )
+                localLibraryStore.addOrUpdateEntry(
+                    media = fallbackMedia,
+                    status = status,
+                    progress = progress,
+                    isFav = entry.favorite,
+                    categoryIds = resolvedCats.customCategoryIds.ifEmpty { null },
+                    pendingTrackerSync = true,
+                )
                 skippedOrFailed++
                 continue
             }
 
             if (canSyncAnilist && shouldAdvanceTracker(media, progress)) {
-                val ok = runCatching {
-                    mediaRepository.saveListEntry(
+                val synced = runCatching {
+                    mediaRepository.syncRemoteEntry(
                         media = media,
                         progress = progress,
                         status = status,
                     )
                 }.getOrDefault(false)
-                if (ok) syncedToTrackers++ else matchedLocally++
+                localLibraryStore.addOrUpdateEntry(
+                    media = media,
+                    status = status,
+                    progress = progress,
+                    isFav = entry.favorite,
+                    categoryIds = resolvedCats.customCategoryIds.ifEmpty { null },
+                    pendingTrackerSync = !synced,
+                )
+                if (synced) syncedToTrackers++ else matchedLocally++
                 delay(TRACKER_RATE_LIMIT_MS)
             } else {
+                val alreadyUpToDateRemotely = canSyncAnilist && !shouldAdvanceTracker(media, progress)
+                localLibraryStore.addOrUpdateEntry(
+                    media = media,
+                    status = status,
+                    progress = maxOf(progress, media.userProgress ?: 0),
+                    isFav = entry.favorite,
+                    categoryIds = resolvedCats.customCategoryIds.ifEmpty { null },
+                    pendingTrackerSync = !alreadyUpToDateRemotely,
+                )
                 matchedLocally++
             }
         }
 
         cacheStore.save(IMPORTED_LIBRARY_KEY, localMap.values.toList())
+        mediaRepository.notifyRefresh()
 
         BackupImportResult(
             syncedToTrackers = syncedToTrackers,
@@ -246,6 +465,28 @@ class BackupImporter(
             skippedOrFailed = skippedOrFailed,
             totalProcessed = total,
         )
+    }
+
+    private suspend fun importArchiveCategories(
+        categories: List<BackupCategoryEntry>,
+    ): CategoryMapping {
+        if (categories.isEmpty()) return CategoryMapping(emptyMap())
+        val map = linkedMapOf<Long, Pair<String, String?>>()
+        for (cat in categories.sortedBy { it.order }) {
+            val cleanName = cat.name.trim()
+            if (cleanName.isBlank()) continue
+            val customId = if (isReservedCategoryName(cleanName)) {
+                null
+            } else {
+                localLibraryStore.getOrCreateCategory(cleanName)?.id
+            }
+            val entry = cleanName to customId
+            map[cat.order] = entry
+            if (cat.id != 0L && cat.id !in map) {
+                map[cat.id] = entry
+            }
+        }
+        return CategoryMapping(map)
     }
 
     private suspend fun resolveMedia(
@@ -337,17 +578,78 @@ class BackupImporter(
 
         internal fun resolveTargetStatus(
             tracking: List<BackupTrackingEntry>,
-            entryStatus: Int,
+            entryStatus: Int = 0,
             progress: Int,
+            categoryNames: List<String> = emptyList(),
+            totalParts: Int = 0,
+            completedParts: Int = 0,
         ): String {
             val bestTracker = selectBestTracker(tracking)
             val mapped = bestTracker?.let { mapTrackerStatus(it.syncId, it.status) }
             if (mapped != null) return mapped
+
+            inferStatusFromCategoryNames(categoryNames)?.let { return it }
+
             return when {
-                entryStatus == 2 && progress > 0 -> "COMPLETED"
-                progress > 0 -> "CURRENT"
+                totalParts > 0 && completedParts >= totalParts && completedParts > 0 -> "COMPLETED"
+                progress > 0 || completedParts > 0 -> "CURRENT"
                 else -> "PLANNING"
             }
+        }
+
+        internal fun inferStatusFromCategoryNames(categoryNames: List<String>): String? {
+            val normalized = categoryNames.map { it.trim().lowercase() }.filter { it.isNotBlank() }
+            if (normalized.isEmpty()) return null
+            for (name in normalized) {
+                when {
+                    name.contains("reread") || name.contains("re-read") ||
+                        name.contains("rewatch") || name.contains("re-watch") ||
+                        name == "repeating" -> return "REPEATING"
+                    name.contains("reading") || name.contains("watching") ||
+                        name == "current" || name.contains("ongoing") -> return "CURRENT"
+                    name.contains("complet") || name == "finished" || name == "done" -> return "COMPLETED"
+                    name.contains("hold") || name.contains("pause") || name == "stalled" -> return "PAUSED"
+                    name.contains("drop") -> return "DROPPED"
+                    name.contains("plan") || name == "ptr" || name == "ptw" ||
+                        name.contains("to read") || name.contains("to watch") || name == "backlog" -> return "PLANNING"
+                }
+            }
+            return null
+        }
+
+        internal fun isReservedCategoryName(name: String): Boolean {
+            val lower = name.trim().lowercase()
+            return lower.isBlank() ||
+                lower == "default" ||
+                lower == "all" ||
+                lower == "current" ||
+                lower == "completed" ||
+                lower == "paused" ||
+                lower == "planning"
+        }
+
+        private data class CategoryMapping(
+            val byKey: Map<Long, Pair<String, String?>>,
+        )
+
+        private data class ResolvedEntryCategories(
+            val names: List<String>,
+            val customCategoryIds: Set<String>,
+        )
+
+        private fun resolveEntryCategories(
+            categoryRefs: List<Long>,
+            mapping: CategoryMapping,
+        ): ResolvedEntryCategories {
+            if (categoryRefs.isEmpty()) return ResolvedEntryCategories(emptyList(), emptySet())
+            val names = mutableListOf<String>()
+            val ids = linkedSetOf<String>()
+            for (ref in categoryRefs) {
+                val resolved = mapping.byKey[ref] ?: continue
+                names.add(resolved.first)
+                resolved.second?.let { ids.add(it) }
+            }
+            return ResolvedEntryCategories(names, ids)
         }
 
         internal fun shouldAdvanceTracker(media: Media, importedProgress: Int): Boolean {

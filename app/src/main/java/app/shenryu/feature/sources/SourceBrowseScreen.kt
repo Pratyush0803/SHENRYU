@@ -5,6 +5,7 @@ import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,11 +14,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -25,18 +29,30 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import app.shenryu.core.ui.ShenryuImage
+import app.shenryu.ui.theme.shenryuColors
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -113,107 +129,196 @@ fun SourceBrowseScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Sticky Source Catalog Header matching Stitch [06]
+            Surface(
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        ExtensionLogo(
-                            icon = state.iconDrawable,
-                            name = state.sourceName.ifBlank { "Source" },
-                            size = 28.dp,
-                        )
-                        Column {
-                            Text(
-                                text = state.sourceName.ifBlank { "Source" },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Surface(
+                                onClick = onBack,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Back",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            ExtensionLogo(
+                                icon = state.iconDrawable,
+                                name = state.sourceName.ifBlank { "Source" },
+                                size = 32.dp,
                             )
-                            Text(
-                                text = if (state.mediaType == "ANIME") "Anime Source" else "Manga Source",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    if (state.filters.isNotEmpty()) {
-                        IconButton(onClick = { showFiltersSheet = true }) {
-                            Icon(Icons.Rounded.FilterList, contentDescription = "Source Filters")
-                        }
-                    }
-                    if (state.hostUrl.startsWith("http")) {
-                        IconButton(onClick = { showWebViewDialog = true }) {
-                            Icon(Icons.Rounded.Public, contentDescription = "Open in WebView")
-                        }
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                OutlinedTextField(
-                    value = state.query,
-                    onValueChange = viewModel::onQueryChange,
-                    placeholder = { Text("Search ${state.sourceName}...") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (state.query.isNotEmpty()) {
-                            IconButton(onClick = {
-                                viewModel.onQueryChange("")
-                                viewModel.selectMode(BrowseListingMode.POPULAR)
-                            }) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "Clear")
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = state.sourceName.ifBlank { "Source" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (state.mediaType == "ANIME") "Anime · Source Catalog" else "Manga · Source Catalog",
+                                    style = MaterialTheme.shenryuColors.monoStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { viewModel.submitSearch() }),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilterChip(
-                        selected = state.listingMode == BrowseListingMode.POPULAR,
-                        onClick = { viewModel.selectMode(BrowseListingMode.POPULAR) },
-                        label = { Text("Popular") },
-                    )
-                    if (state.supportsLatest) {
-                        FilterChip(
-                            selected = state.listingMode == BrowseListingMode.LATEST,
-                            onClick = { viewModel.selectMode(BrowseListingMode.LATEST) },
-                            label = { Text("Latest") },
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (state.hostUrl.startsWith("http")) {
+                                Surface(
+                                    onClick = { showWebViewDialog = true },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Public,
+                                            contentDescription = "Open in WebView",
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            if (state.filters.isNotEmpty()) {
+                                Surface(
+                                    onClick = { showFiltersSheet = true },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = "Open source filters",
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
-                    FilterChip(
-                        selected = state.listingMode == BrowseListingMode.SEARCH,
-                        onClick = { viewModel.submitSearch() },
-                        label = { Text("Search") },
-                    )
-                }
 
+                    // Search Pill
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (state.query.isEmpty()) {
+                                    Text(
+                                        text = "Search ${state.sourceName}...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = state.query,
+                                    onValueChange = viewModel::onQueryChange,
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = { viewModel.submitSearch() }),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (state.query.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        viewModel.onQueryChange("")
+                                        viewModel.selectMode(BrowseListingMode.POPULAR)
+                                    },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Clear, contentDescription = "Clear", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick Filter Chips: Popular, Latest, Filters
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CatalogChip(
+                            label = "Popular",
+                            icon = Icons.Rounded.LocalFireDepartment,
+                            selected = state.listingMode == BrowseListingMode.POPULAR,
+                            onClick = { viewModel.selectMode(BrowseListingMode.POPULAR) },
+                        )
+                        if (state.supportsLatest) {
+                            CatalogChip(
+                                label = "Latest",
+                                icon = Icons.Rounded.Schedule,
+                                selected = state.listingMode == BrowseListingMode.LATEST,
+                                onClick = { viewModel.selectMode(BrowseListingMode.LATEST) },
+                            )
+                        }
+                        if (state.filters.isNotEmpty()) {
+                            CatalogChip(
+                                label = "Filters",
+                                icon = Icons.Rounded.FilterList,
+                                selected = state.listingMode == BrowseListingMode.SEARCH,
+                                onClick = { showFiltersSheet = true },
+                            )
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
                 when {
                     state.isLoading -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -235,13 +340,13 @@ fun SourceBrowseScreen(
                             )
                             Spacer(Modifier.height(14.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(onClick = { viewModel.loadFirstPage() }) {
+                                Button(onClick = { viewModel.loadFirstPage() }, shape = CircleShape) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.size(6.dp))
                                     Text("Retry")
                                 }
                                 if (state.hostUrl.startsWith("http")) {
-                                    OutlinedButton(onClick = { showWebViewDialog = true }) {
+                                    OutlinedButton(onClick = { showWebViewDialog = true }, shape = CircleShape) {
                                         Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.size(6.dp))
                                         Text("Open in WebView")
@@ -254,23 +359,43 @@ fun SourceBrowseScreen(
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Fixed(3),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 96.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             itemsIndexed(
                                 items = state.items,
                                 key = { idx, item -> "${item.link}#$idx" },
                             ) { _, item ->
-                                MediaCompactCard(
-                                    title = item.name,
-                                    coverUrl = item.coverUrl.url,
-                                    score = null,
-                                    onClick = {
-                                        viewModel.openShow(item, onResolved = onOpenMediaId)
-                                    },
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.openShow(item, onResolved = onOpenMediaId) },
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(2f / 3f),
+                                    ) {
+                                        ShenryuImage(
+                                            url = item.coverUrl.url,
+                                            contentDescription = item.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    Text(
+                                        text = item.name,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                             if (state.isLoadingMore) {
                                 item(span = { GridItemSpan(3) }) {
@@ -287,28 +412,53 @@ fun SourceBrowseScreen(
                         }
                     }
                 }
-            }
 
-            if (state.isOpeningItem) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        tonalElevation = 6.dp,
+                if (state.isOpeningItem) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            tonalElevation = 6.dp,
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                            Text("Opening from ${state.sourceName}...")
+                            Row(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                                Text("Opening from ${state.sourceName}...")
+                            }
                         }
                     }
+                }
+            }
+        }
+
+        // Floating Filter FAB at bottom-right matching Stitch [06]
+        if (state.filters.isNotEmpty()) {
+            Surface(
+                onClick = { showFiltersSheet = true },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 20.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("Filter", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -369,6 +519,42 @@ fun SourceBrowseScreen(
                 viewModel.loadFirstPage()
             },
         )
+    }
+}
+
+@Composable
+private fun CatalogChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

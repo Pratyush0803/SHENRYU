@@ -63,7 +63,7 @@ class AnilistQueries(
             statistics{anime{episodesWatched} manga{chaptersRead}}}}
         """.trimIndent()
         val res = client.executeQuery<GraphQlEnvelope<ViewerData>>(query)
-        val user = res?.data?.viewer?.toDomain() ?: return null
+        val user = res?.data?.viewer?.toDomain() ?: return cachedUser
         cachedUser = user
         return user
     }
@@ -496,7 +496,10 @@ class AnilistQueries(
         }
     }
 
-    suspend fun getMediaLists(anime: Boolean, userId: Int, sortOrder: String? = null): Map<String, List<Media>> {
+    suspend fun getMediaLists(anime: Boolean, userId: Int, sortOrder: String? = null): Map<String, List<Media>> =
+        getMediaListsOrNull(anime, userId, sortOrder).orEmpty()
+
+    suspend fun getMediaListsOrNull(anime: Boolean, userId: Int, sortOrder: String? = null): Map<String, List<Media>>? {
         val query = """
             {MediaListCollection(userId:$userId,type:${if (anime) "ANIME" else "MANGA"}){
             lists{name isCustomList entries{status progress private score(format:POINT_100) updatedAt
@@ -506,7 +509,7 @@ class AnilistQueries(
             user{id mediaListOptions{rowOrder animeList{sectionOrder} mangaList{sectionOrder}}}}}
         """.trimIndent()
         val res = client.executeQuery<GraphQlEnvelope<MediaListCollectionData>>(query, force = true)?.data?.mediaListCollection
-            ?: return emptyMap()
+            ?: return null
 
         val unsorted = linkedMapOf<String, MutableList<Media>>()
         val all = mutableListOf<Media>()
@@ -535,15 +538,19 @@ class AnilistQueries(
         order.forEach { key -> unsorted[key]?.let { sorted[key] = it } }
         unsorted.forEach { (k, v) -> if (!sorted.containsKey(k)) sorted[k] = v }
 
-        val favs = favMedia(anime).sortedBy { it.userFavOrder }.toMutableList()
+        val favs = runCatching { favMedia(anime) }.getOrDefault(emptyList())
+            .sortedBy { it.userFavOrder }
+            .toMutableList()
         if (favs.isNotEmpty()) sorted["Favourites"] = favs
         sorted["All"] = all
 
         val activeSort = sortOrder ?: options?.rowOrder
+        val titleLang = runCatching { settingsStore.getGeneralSettings().titleLanguage }
+            .getOrDefault(app.shenryu.core.storage.TitleLanguage.ENGLISH)
         sorted.forEach { (_, list) ->
             when (activeSort) {
                 "score" -> list.sortWith(compareByDescending<Media> { it.userScore }.thenByDescending { it.meanScore })
-                "title" -> list.sortBy { it.userPreferredName.lowercase() }
+                "title" -> list.sortBy { it.displayTitle(titleLang).lowercase() }
                 "updatedAt" -> list.sortByDescending { it.userUpdatedAt ?: 0L }
                 "release" -> list.sortByDescending { it.startDate }
                 "id" -> list.sortBy { it.id }

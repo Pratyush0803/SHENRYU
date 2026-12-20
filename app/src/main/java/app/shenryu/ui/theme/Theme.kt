@@ -14,6 +14,8 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import app.shenryu.core.storage.TitleLanguage
 
 private val DarkColorScheme = darkColorScheme(
     primary = DarkPrimary,
@@ -94,6 +96,7 @@ data class ShenryuExtendedColors(
     val nsfwBadge: Color,
     val bannerScrimTop: Color,
     val bannerScrimBottom: Color,
+    val monoStyle: TextStyle,
 )
 
 private val LocalShenryuColors = staticCompositionLocalOf {
@@ -111,6 +114,7 @@ private val LocalShenryuColors = staticCompositionLocalOf {
         nsfwBadge = NsfwBadgeColor,
         bannerScrimTop = BannerScrimTop,
         bannerScrimBottom = BannerScrimBottom,
+        monoStyle = ShenryuMonoStyle,
     )
 }
 
@@ -119,10 +123,13 @@ val MaterialTheme.shenryuColors: ShenryuExtendedColors
     @ReadOnlyComposable
     get() = LocalShenryuColors.current
 
+val LocalTitleLanguage = staticCompositionLocalOf { TitleLanguage.ENGLISH }
+
 @Composable
 fun SHENRYUTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
+    titleLanguage: TitleLanguage = LocalTitleLanguage.current,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = when {
@@ -149,9 +156,13 @@ fun SHENRYUTheme(
         nsfwBadge = NsfwBadgeColor,
         bannerScrimTop = BannerScrimTop,
         bannerScrimBottom = BannerScrimBottom,
+        monoStyle = ShenryuMonoStyle,
     )
 
-    CompositionLocalProvider(LocalShenryuColors provides extendedColors) {
+    CompositionLocalProvider(
+        LocalShenryuColors provides extendedColors,
+        LocalTitleLanguage provides titleLanguage,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,

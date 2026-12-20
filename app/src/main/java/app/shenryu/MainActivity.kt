@@ -60,13 +60,16 @@ import androidx.navigation.compose.rememberNavController
 import app.shenryu.core.navigation.ShenryuNavHost
 import app.shenryu.core.navigation.ShenryuRoute
 import app.shenryu.core.network.WebViewChallengeManager
+import app.shenryu.core.storage.AppGeneralSettings
 import app.shenryu.core.storage.SettingsStore
+import app.shenryu.core.storage.TitleLanguage
 import app.shenryu.core.storage.UiSettings
 import app.shenryu.core.ui.UpdateAvailableDialog
 import app.shenryu.core.ui.WebViewChallengeSheet
 import app.shenryu.core.ui.WhatsNewDialog
 import app.shenryu.data.metadata.AppUpdater
 import app.shenryu.data.repository.AuthRepository
+import app.shenryu.data.repository.TrackerSyncManager
 import app.shenryu.parsers.extensions.ExtensionManager
 import app.shenryu.ui.theme.SHENRYUTheme
 import app.shenryu.worker.SubscriptionManager
@@ -85,17 +88,20 @@ open class MainActivity : ComponentActivity() {
     private val extensionManager: ExtensionManager by inject()
     private val webViewChallengeManager: WebViewChallengeManager by inject()
     private val appUpdater: AppUpdater by inject()
+    private val trackerSyncManager: TrackerSyncManager by inject()
 
     private val deepLinkEvents = MutableSharedFlow<ShenryuRoute>(extraBufferCapacity = 4)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            splashScreen.setOnExitAnimationListener { splashView -> splashView.remove() }
+            runCatching {
+                splashScreen.setOnExitAnimationListener { splashView -> splashView.remove() }
+            }
         }
         val cachedDarkMode = settingsStore.getCachedDarkMode()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            setTranslucent(false)
+            runCatching { setTranslucent(false) }
         }
         applyAppNightMode(this@MainActivity, cachedDarkMode)
         enableEdgeToEdge()
@@ -112,7 +118,11 @@ open class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             extensionManager.refreshExtensions()
             val gen = settingsStore.getGeneralSettings()
-            SubscriptionManager.schedule(this@MainActivity, gen.subscriptionTimeIndex)
+            if (gen.notifyLibraryUpdates || gen.subscriptionCheckingNotifications) {
+                SubscriptionManager.schedule(this@MainActivity, gen.subscriptionTimeIndex)
+            } else {
+                SubscriptionManager.schedule(this@MainActivity, 0)
+            }
         }
 
         handleIntent(intent)
@@ -120,6 +130,7 @@ open class MainActivity : ComponentActivity() {
         setContent {
             val initialUi = remember { UiSettings(darkMode = cachedDarkMode) }
             val uiSettings by settingsStore.uiSettings.collectAsStateWithLifecycle(initialValue = initialUi)
+            val generalSettings by settingsStore.generalSettings.collectAsStateWithLifecycle(initialValue = AppGeneralSettings())
             val activeChallenge by webViewChallengeManager.activeChallenge.collectAsStateWithLifecycle()
             val darkTheme = uiSettings.darkMode ?: isSystemInDarkTheme()
             val navController = rememberNavController()
@@ -175,7 +186,7 @@ open class MainActivity : ComponentActivity() {
                 }
             }
 
-            SHENRYUTheme(darkTheme = darkTheme) {
+            SHENRYUTheme(darkTheme = darkTheme, titleLanguage = generalSettings.titleLanguage) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Surface(modifier = Modifier.fillMaxSize()) {
                         ShenryuNavHost(
@@ -200,6 +211,27 @@ open class MainActivity : ComponentActivity() {
                         challenge = challenge,
                         onResult = { cookies -> webViewChallengeManager.complete(cookies) },
                     )
+                }
+
+                val startupNotificationRequester =
+                    app.shenryu.core.ui.rememberNotificationPermissionRequester { _ -> }
+                val activitySettingsStore: app.shenryu.core.storage.SettingsStore =
+                    org.koin.compose.koinInject()
+                androidx.compose.runtime.LaunchedEffect(
+                    showSplash,
+                    whatsNewRelease,
+                    availableUpdate,
+                ) {
+                    if (!showSplash &&
+                        whatsNewRelease == null &&
+                        availableUpdate == null &&
+                        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                        !app.shenryu.worker.LibraryReleaseChecker.hasNotificationPermission(this@MainActivity) &&
+                        !activitySettingsStore.hasPromptedNotifications()
+                    ) {
+                        activitySettingsStore.markNotificationsPrompted()
+                        startupNotificationRequester()
+                    }
                 }
 
                 if (!showSplash) {
@@ -248,6 +280,18 @@ open class MainActivity : ComponentActivity() {
                 val handled = authRepository.handleOAuthRedirect(uri)
                 if (handled) {
                     Toast.makeText(this@MainActivity, "Signed in to ${uri.host?.uppercase()}", Toast.LENGTH_SHORT).show()
+                    if (uri.host == "anilist") {
+                        runCatching {
+                            val res = trackerSyncManager.syncPendingIfEnabledOnLogin()
+                            if (res != null && res.synced > 0) {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Auto-synced ${res.synced} items to AniList & MAL",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    }
                 }
             }
             return
@@ -273,55 +317,59 @@ open class MainActivity : ComponentActivity() {
 
         fun applyAppNightMode(context: Context, darkMode: Boolean?) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val uiModeManager = context.getSystemService(UiModeManager::class.java)
-                if (uiModeManager != null) {
-                    val mode = when (darkMode) {
-                        true -> UiModeManager.MODE_NIGHT_YES
-                        false -> UiModeManager.MODE_NIGHT_NO
-                        null -> UiModeManager.MODE_NIGHT_AUTO
+                runCatching {
+                    val uiModeManager = context.getSystemService(UiModeManager::class.java)
+                    if (uiModeManager != null) {
+                        val mode = when (darkMode) {
+                            true -> UiModeManager.MODE_NIGHT_YES
+                            false -> UiModeManager.MODE_NIGHT_NO
+                            null -> UiModeManager.MODE_NIGHT_AUTO
+                        }
+                        uiModeManager.setApplicationNightMode(mode)
                     }
-                    uiModeManager.setApplicationNightMode(mode)
                 }
             }
             applyLauncherIcon(context, darkMode)
         }
 
         fun applyLauncherIcon(context: Context, darkMode: Boolean?) {
-            val pm = context.packageManager
-            val pkg = context.packageName
-            val targetAlias = when (darkMode) {
-                false -> ALIAS_LIGHT
-                true -> ALIAS_DARK
-                null -> ALIAS_SYSTEM
-            }
-            val aliases = listOf(ALIAS_LIGHT, ALIAS_DARK, ALIAS_SYSTEM)
-
-            fun isEffectivelyEnabled(alias: String): Boolean {
-                val state = pm.getComponentEnabledSetting(ComponentName(pkg, alias))
-                return when (state) {
-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED -> false
-                    else -> alias == ALIAS_LIGHT
+            runCatching {
+                val pm = context.packageManager
+                val pkg = context.packageName
+                val targetAlias = when (darkMode) {
+                    false -> ALIAS_LIGHT
+                    true -> ALIAS_DARK
+                    null -> ALIAS_SYSTEM
                 }
-            }
+                val aliases = listOf(ALIAS_LIGHT, ALIAS_DARK, ALIAS_SYSTEM)
 
-            if (isEffectivelyEnabled(targetAlias) && aliases.none { it != targetAlias && isEffectivelyEnabled(it) }) {
-                return
-            }
+                fun isEffectivelyEnabled(alias: String): Boolean {
+                    val state = pm.getComponentEnabledSetting(ComponentName(pkg, alias))
+                    return when (state) {
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED -> false
+                        else -> alias == ALIAS_LIGHT
+                    }
+                }
 
-            // Enable target alias before disabling others so the launcher never loses the app entry
-            pm.setComponentEnabledSetting(
-                ComponentName(pkg, targetAlias),
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                PackageManager.DONT_KILL_APP,
-            )
-            aliases.filter { it != targetAlias }.forEach { alias ->
-                if (isEffectivelyEnabled(alias)) {
-                    pm.setComponentEnabledSetting(
-                        ComponentName(pkg, alias),
-                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                        PackageManager.DONT_KILL_APP,
-                    )
+                if (isEffectivelyEnabled(targetAlias) && aliases.none { it != targetAlias && isEffectivelyEnabled(it) }) {
+                    return
+                }
+
+                // Enable target alias before disabling others so the launcher never loses the app entry
+                pm.setComponentEnabledSetting(
+                    ComponentName(pkg, targetAlias),
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP,
+                )
+                aliases.filter { it != targetAlias }.forEach { alias ->
+                    if (isEffectivelyEnabled(alias)) {
+                        pm.setComponentEnabledSetting(
+                            ComponentName(pkg, alias),
+                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            PackageManager.DONT_KILL_APP,
+                        )
+                    }
                 }
             }
         }

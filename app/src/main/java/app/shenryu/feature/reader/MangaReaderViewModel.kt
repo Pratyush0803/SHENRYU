@@ -110,16 +110,19 @@ class MangaReaderViewModel(
         val chapter = state.currentChapter ?: return
         _uiState.update { it.copy(currentPage = page) }
         viewModelScope.launch {
-            cacheStore.save("${media.id}_${chapter.number}_page", page)
-        }
-        val isLastPage = state.images.isNotEmpty() && page >= state.images.lastIndex
-        if (isLastPage && !state.progressUpdatedForChapter && !state.askProgressUpdate) {
-            val global = readerSettings.value
-            if (media.isAdult && !global.updateForH) return
-            if (global.askIndividual) {
-                _uiState.update { it.copy(askProgressUpdate = true) }
-            } else {
-                confirmProgressUpdate()
+            val incognito = settingsStore.getUiSettings().incognitoMode
+            if (!incognito) {
+                cacheStore.save("${media.id}_${chapter.number}_page", page)
+            }
+            val isLastPage = state.images.isNotEmpty() && page >= state.images.lastIndex
+            if (isLastPage && !state.progressUpdatedForChapter && !state.askProgressUpdate && !incognito) {
+                val global = readerSettings.value
+                if (media.isAdult && !global.updateForH) return@launch
+                if (global.askIndividual) {
+                    _uiState.update { it.copy(askProgressUpdate = true) }
+                } else {
+                    confirmProgressUpdate()
+                }
             }
         }
     }
@@ -130,7 +133,7 @@ class MangaReaderViewModel(
         val ch = state.currentChapter ?: return
         _uiState.update { it.copy(askProgressUpdate = false, progressUpdatedForChapter = true) }
         viewModelScope.launch {
-            progressSyncUseCase(media, ch.number)
+            progressSyncUseCase(media, ch.number, ch.link)
         }
     }
 

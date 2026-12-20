@@ -68,6 +68,14 @@ import app.shenryu.data.anilist.AnilistConstants
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Surface
+import app.shenryu.ui.theme.LocalTitleLanguage
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,6 +85,7 @@ fun SearchScreen(
     onBack: () -> Unit,
     onOpenMedia: (Media) -> Unit,
     onOpenSourceBrowse: (type: String, sourceIndex: Int, initialQuery: String) -> Unit = { _, _, _ -> },
+    onOpenImageSearch: () -> Unit = {},
     viewModel: SearchViewModel = koinViewModel(),
 ) {
     LaunchedEffect(route) { viewModel.initFromRoute(route) }
@@ -132,6 +141,16 @@ fun SearchScreen(
                 },
             )
         },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { showFilters = true },
+                shape = RoundedCornerShape(16.dp),
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ) {
+                Icon(Icons.Rounded.Tune, contentDescription = "Open genre filters")
+            }
+        },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -141,17 +160,26 @@ fun SearchScreen(
             OutlinedTextField(
                 value = state.query,
                 onValueChange = viewModel::onQueryChange,
-                placeholder = { Text("Search anime, manga, light novels...") },
+                placeholder = { Text("Search anime, manga, or sources...") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.onQueryChange("") }) {
-                            Icon(Icons.Rounded.Clear, contentDescription = "Clear")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (state.query.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.onQueryChange("") }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Clear")
+                            }
+                        }
+                        IconButton(onClick = onOpenImageSearch) {
+                            Icon(
+                                Icons.Rounded.PhotoCamera,
+                                contentDescription = "Frame Lookup",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 },
                 singleLine = true,
-                shape = MaterialTheme.shapes.large,
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -256,7 +284,7 @@ fun SearchScreen(
                     ) {
                         items(state.results, key = { "sg_${it.id}" }) { media ->
                             MediaCompactCard(
-                                title = media.userPreferredName,
+                                title = media.displayTitle(LocalTitleLanguage.current),
                                 coverUrl = media.cover,
                                 score = media.meanScore,
                                 badgeText = media.format,
@@ -284,7 +312,7 @@ fun SearchScreen(
                     ) {
                         items(state.results, key = { "sl_${it.id}" }) { media ->
                             MediaLargeCard(
-                                title = media.userPreferredName,
+                                title = media.displayTitle(LocalTitleLanguage.current),
                                 subtitle = media.genres.take(3).joinToString(" • "),
                                 coverUrl = media.cover,
                                 bannerUrl = media.banner,

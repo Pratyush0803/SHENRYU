@@ -5,9 +5,12 @@ import app.shenryu.core.network.HttpClient
 import app.shenryu.core.network.NetworkDefaults
 import app.shenryu.core.network.NetworkManager
 import app.shenryu.core.network.WebViewChallengeManager
+import app.shenryu.core.storage.ItemProgressStore
+import app.shenryu.core.storage.LocalLibraryStore
 import app.shenryu.core.storage.SettingsStore
 import app.shenryu.core.storage.ShowCacheStore
 import app.shenryu.core.storage.TokenStore
+import app.shenryu.core.storage.db.ShenryuDatabase
 import app.shenryu.data.anilist.AnilistClient
 import app.shenryu.data.anilist.AnilistMutations
 import app.shenryu.data.anilist.AnilistQueries
@@ -24,6 +27,9 @@ import app.shenryu.data.metadata.TraceMoeApi
 import app.shenryu.data.repository.AuthRepository
 import app.shenryu.data.repository.MediaRepository
 import app.shenryu.data.repository.ProgressSyncUseCase
+import app.shenryu.data.repository.TrackerSyncManager
+import app.shenryu.worker.BackupRestoreCoordinator
+import app.shenryu.worker.LibraryReleaseChecker
 import app.shenryu.feature.anime.AnimeBrowseViewModel
 import app.shenryu.feature.calendar.ReleaseCalendarViewModel
 import app.shenryu.feature.details.MediaDetailsViewModel
@@ -33,6 +39,7 @@ import app.shenryu.feature.player.VideoPlayerViewModel
 import app.shenryu.feature.reader.MangaReaderViewModel
 import app.shenryu.feature.search.SearchViewModel
 import app.shenryu.feature.sources.SourceBrowseViewModel
+import app.shenryu.feature.updates.UpdatesViewModel
 import app.shenryu.feature.userlist.UserListViewModel
 import app.shenryu.parsers.base.AnimeDummy
 import app.shenryu.parsers.base.MangaDummy
@@ -53,8 +60,12 @@ val coreModule = module {
     single { TorrentServerApi(get(), get()) }
     single { HttpClient(get(), get()) }
     single { SettingsStore(androidContext(), get()) }
+    single { ShenryuDatabase.create(androidContext()) }
+    single { get<ShenryuDatabase>().libraryDao() }
+    single { LocalLibraryStore(androidContext(), get(), get()) }
     single { TokenStore(androidContext(), get()) }
     single { ShowCacheStore(androidContext(), get()) }
+    single { ItemProgressStore(get()) }
 }
 
 val dataModule = module {
@@ -72,10 +83,13 @@ val dataModule = module {
     single { AppUpdater(androidContext(), get()) }
 
     single { AuthRepository(get(), get(), get(), get(), get()) }
-    single { MediaRepository(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { MediaRepository(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { TrackerSyncManager(get(), get(), get(), get()) }
+    single { LibraryReleaseChecker(androidContext(), get(), get(), get(), get(), get()) }
     single { BackupDecoder(androidContext()) }
-    single { BackupImporter(get(), get(), get(), get(), get()) }
-    factory { ProgressSyncUseCase(get(), get()) }
+    single { BackupImporter(get(), get(), get(), get(), get(), get(), get()) }
+    single { BackupRestoreCoordinator(context = androidContext(), backupDecoder = get()) }
+    factory { ProgressSyncUseCase(get(), get(), get()) }
 }
 
 val parserModule = module {
@@ -88,14 +102,15 @@ val parserModule = module {
 }
 
 val viewModelModule = module {
-    viewModel { HomeViewModel(get(), get(), get()) }
+    viewModel { HomeViewModel(androidContext(), get(), get(), get(), get(), get()) }
     viewModel { AnimeBrowseViewModel(get(), get(), get()) }
     viewModel { MangaBrowseViewModel(get(), get(), get()) }
     viewModel { SearchViewModel(get(), get(), get()) }
     viewModel { UserListViewModel(get()) }
     viewModel { ReleaseCalendarViewModel(get()) }
-    viewModel { MediaDetailsViewModel(get(), get(), get(), get(), get()) }
+    viewModel { MediaDetailsViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { VideoPlayerViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { MangaReaderViewModel(get(), get(), get(), get(), get()) }
+    viewModel { UpdatesViewModel(androidContext(), get(), get(), get()) }
     viewModel { SourceBrowseViewModel(get(), get()) }
 }

@@ -31,6 +31,16 @@ class ShowCacheStore(
         runCatching { json.decodeFromString<T>(file.readText()) }.getOrNull()
     }
 
+    suspend fun listKeysWithPrefix(prefix: String): List<String> = withContext(Dispatchers.IO) {
+        val safePrefix = prefix.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        cacheDir.listFiles()
+            ?.asSequence()
+            ?.filter { it.isFile && it.name.startsWith(safePrefix) && it.name.endsWith(".json") }
+            ?.map { it.name.removeSuffix(".json") }
+            ?.toList()
+            .orEmpty()
+    }
+
     suspend fun remove(key: String) = withContext(Dispatchers.IO) {
         fileForKey(key).delete()
     }

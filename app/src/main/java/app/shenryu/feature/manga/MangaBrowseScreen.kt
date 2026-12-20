@@ -47,6 +47,7 @@ import app.shenryu.core.ui.ShenryuTrendingPager
 import app.shenryu.data.repository.AuthRepository
 import app.shenryu.feature.home.MediaCarouselSection
 import app.shenryu.feature.home.ProfileQuickSheet
+import app.shenryu.ui.theme.LocalTitleLanguage
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -196,7 +197,7 @@ fun MangaBrowseScreen(
 
                 items(state.popular, key = { "pop_manga_${it.id}" }) { media ->
                     MediaLargeCard(
-                        title = media.userPreferredName,
+                        title = media.displayTitle(LocalTitleLanguage.current),
                         subtitle = media.genres.take(3).joinToString(" • "),
                         coverUrl = media.cover,
                         bannerUrl = media.banner,

@@ -102,6 +102,7 @@ import androidx.core.graphics.drawable.toBitmap
 import app.shenryu.core.model.Media
 import app.shenryu.core.model.ShowResponse
 import app.shenryu.core.network.WebViewChallenge
+import app.shenryu.ui.theme.LocalTitleLanguage
 import app.shenryu.ui.theme.shenryuColors
 import coil3.compose.AsyncImage
 import coil3.compose.SubcomposeAsyncImage
@@ -716,6 +717,7 @@ fun ShenryuTrendingPager(
             )
 
             if (!smallView) {
+                val displayTitle = media.displayTitle(LocalTitleLanguage.current)
                 // `item_media_page.xml`: centered 172x256 poster + title + /total below
                 Column(
                     modifier = Modifier
@@ -733,7 +735,7 @@ fun ShenryuTrendingPager(
                             Box(modifier = Modifier.fillMaxSize()) {
                                 ShenryuImage(
                                     url = media.cover,
-                                    contentDescription = media.userPreferredName,
+                                    contentDescription = displayTitle,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                                 if (media.meanScore != null && media.meanScore > 0) {
@@ -777,7 +779,7 @@ fun ShenryuTrendingPager(
 
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = media.userPreferredName,
+                        text = displayTitle,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 18.sp),
                         color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center,
@@ -794,6 +796,7 @@ fun ShenryuTrendingPager(
                 }
             } else {
                 // `item_media_page_small.xml`: bottom row with 108x160 poster + title/status + genres
+                val displayTitle = media.displayTitle(LocalTitleLanguage.current)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -815,7 +818,7 @@ fun ShenryuTrendingPager(
                                 Box(modifier = Modifier.fillMaxSize()) {
                                     ShenryuImage(
                                         url = media.cover,
-                                        contentDescription = media.userPreferredName,
+                                        contentDescription = displayTitle,
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                     if (media.meanScore != null && media.meanScore > 0) {
@@ -864,7 +867,7 @@ fun ShenryuTrendingPager(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = media.userPreferredName,
+                                text = displayTitle,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
@@ -910,11 +913,14 @@ data class ShenryuNavTab(
     val index: Int,
     val label: String,
     val icon: ImageVector,
+    val selectedIcon: ImageVector = icon,
 )
 
+val ShenryuNavClearance: Dp = 104.dp
+
 /**
- * Floating centered pill bottom navigation bar (`240.dp` x `56.dp`, `28.dp` radius,
- * bottom indicator line under selected tab) styled with SHENRYUTheme.
+ * Floating translucent capsule bottom navigation bar paired with a detached
+ * rounded-square Quick Search / Action FAB, styled with SHENRYU's Washi & Sumi palette.
  */
 @Composable
 fun ShenryuBottomBar(
@@ -922,77 +928,100 @@ fun ShenryuBottomBar(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    fabIcon: ImageVector? = Icons.Rounded.Search,
+    fabContentDescription: String = "Global search",
+    onFabClick: (() -> Unit)? = null,
 ) {
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(bottom = 24.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Surface(
             modifier = Modifier
-                .width(248.dp)
-                .height(56.dp),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-            tonalElevation = 6.dp,
-            shadowElevation = 12.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                .weight(1f)
+                .height(64.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f),
+            tonalElevation = 2.dp,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 tabs.forEach { tab ->
                     val selected = tab.index == selectedIndex
+                    val pillBg by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            Color.Transparent
+                        },
+                        animationSpec = tween(120),
+                        label = "navPillBg",
+                    )
                     val tint by animateColorAsState(
                         targetValue = if (selected) {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        animationSpec = tween(120),
                         label = "navTint",
-                    )
-                    val indicatorWidth by animateDpAsState(
-                        targetValue = if (selected) 26.dp else 0.dp,
-                        label = "navIndicator",
                     )
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(CircleShape)
+                            .background(pillBg)
                             .clickable { onSelect(tab.index) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        if (selected) {
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = tint,
-                                maxLines = 1,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                                tint = tint,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                        Spacer(Modifier.height(3.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(indicatorWidth)
-                                .height(3.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.shenryuColors.dragonGold),
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.icon,
+                            contentDescription = tab.label,
+                            tint = tint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+            }
+        }
+
+        if (fabIcon != null && onFabClick != null) {
+            Surface(
+                onClick = onFabClick,
+                modifier = Modifier.size(56.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = fabIcon,
+                        contentDescription = fabContentDescription,
+                        modifier = Modifier.size(24.dp),
+                    )
                 }
             }
         }

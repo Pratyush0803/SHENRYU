@@ -11,6 +11,7 @@ import okio.buffer
 import okio.gzip
 import okio.source
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.IOException
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -18,12 +19,22 @@ class BackupDecoder(
     private val context: Context? = null,
     private val protoBuf: ProtoBuf = ProtoBuf { encodeDefaults = false },
 ) {
-    fun decode(uri: Uri): BackupArchive {
+    fun readBytes(uri: Uri): ByteArray {
         val resolver = context?.contentResolver
             ?: throw IOException("Unable to access storage resolver")
-        val rawBytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+        return resolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IOException("Unable to open backup file")
-        return decodeBytes(rawBytes)
+    }
+
+    fun decode(uri: Uri): BackupArchive {
+        return decodeBytes(readBytes(uri))
+    }
+
+    fun decodeFile(file: File): BackupArchive {
+        if (!file.exists()) {
+            throw IOException("Staged backup file not found")
+        }
+        return decodeBytes(file.readBytes())
     }
 
     fun decodeBytes(rawBytes: ByteArray): BackupArchive {

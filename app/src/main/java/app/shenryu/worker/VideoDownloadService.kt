@@ -83,6 +83,42 @@ object VideoDownloadHelper : KoinComponent {
             false,
         )
     }
+
+    fun listDownloads(context: Context): List<Download> = runCatching {
+        val cursor = getDownloadManager(context).downloadIndex.getDownloads()
+        val list = mutableListOf<Download>()
+        cursor.use {
+            while (it.moveToNext()) {
+                list.add(it.download)
+            }
+        }
+        if (list.isNotEmpty()) list else getDownloadManager(context).currentDownloads
+    }.getOrDefault(emptyList())
+
+    fun pauseDownload(context: Context, id: String) {
+        runCatching {
+            DownloadService.sendSetStopReason(context, VideoDownloadService::class.java, id, 1, false)
+        }
+    }
+
+    fun resumeDownload(context: Context, id: String) {
+        runCatching {
+            DownloadService.sendSetStopReason(context, VideoDownloadService::class.java, id, Download.STOP_REASON_NONE, false)
+            DownloadService.sendResumeDownloads(context, VideoDownloadService::class.java, false)
+        }
+    }
+
+    fun removeDownload(context: Context, id: String) {
+        runCatching {
+            DownloadService.sendRemoveDownload(context, VideoDownloadService::class.java, id, false)
+        }
+    }
+
+    fun removeAllDownloads(context: Context) {
+        runCatching {
+            DownloadService.sendRemoveAllDownloads(context, VideoDownloadService::class.java, false)
+        }
+    }
 }
 
 @OptIn(UnstableApi::class)

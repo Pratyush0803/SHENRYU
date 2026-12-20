@@ -10,7 +10,9 @@ data class UiSettings(
     val mangaDefaultView: Int = 0, // 0 = List, 1 = Compact
     val immersiveMode: Boolean = false,
     val smallView: Boolean = true,
-    val defaultStartUpTab: Int = 1, // 0 = Anime, 1 = Home, 2 = Manga
+    val defaultStartUpTab: Int = 0, // 0 = Library, 1 = Updates, 2 = Browse, 3 = More
+    val downloadedOnly: Boolean = false,
+    val incognitoMode: Boolean = false,
     val homeLayoutShow: List<Boolean> = listOf(true, false, false, true, false, false, true),
     val bannerAnimations: Boolean = true,
     val layoutAnimations: Boolean = true,
@@ -148,6 +150,13 @@ data class NovelReaderSettings(
 )
 
 @Serializable
+enum class TitleLanguage(val label: String) {
+    ENGLISH("English"),
+    ROMAJI("Romaji"),
+    ANILIST_PREFERRED("AniList Default"),
+}
+
+@Serializable
 data class AppGeneralSettings(
     val defaultAnimeSource: Int = 0,
     val defaultMangaSource: Int = 0,
@@ -161,5 +170,9 @@ data class AppGeneralSettings(
     val checkUpdate: Boolean = true,
     val subscriptionTimeIndex: Int = 8, // 120 minutes
     val subscriptionCheckingNotifications: Boolean = true,
+    val notifyLibraryUpdates: Boolean = true,
+    val titleLanguage: TitleLanguage = TitleLanguage.ENGLISH,
+    val autoSyncTrackersOnLogin: Boolean = true,
+    val lastTrackerSyncMs: Long = 0L,
     val allowOpeningLinksPrompted: Boolean = false,
 )

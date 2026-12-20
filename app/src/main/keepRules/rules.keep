@@ -43,6 +43,9 @@
 -keep class app.shenryu.worker.** { *; }
 -keep class androidx.work.** { *; }
 -keep class androidx.startup.** { *; }
+-keep class androidx.room.** { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+-dontwarn androidx.room.**
 
 # kotlinx.serialization models & serializers across data, core, and parsers
 -keep,includedescriptorclasses class app.shenryu.data.** { *; }

@@ -38,13 +38,13 @@ class AuthRepository(
 
     suspend fun loadSessions(forceRefresh: Boolean = false) {
         if (tokenStore.getAnilistToken() != null) {
-            _userProfile.value = anilistQueries.getUserData(forceRefresh)
+            anilistQueries.getUserData(forceRefresh)?.let { _userProfile.value = it }
         }
         if (tokenStore.getMalToken() != null) {
-            _malUser.value = malClient.getUserData(forceRefresh)
+            malClient.getUserData(forceRefresh)?.let { _malUser.value = it }
         }
         if (tokenStore.getDiscordToken() != null) {
-            _discordUser.value = discordRpcClient.getUserData(forceRefresh)
+            discordRpcClient.getUserData(forceRefresh)?.let { _discordUser.value = it }
         }
     }
 

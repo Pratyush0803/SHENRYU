@@ -1,5 +1,6 @@
 package app.shenryu.core.model
 
+import app.shenryu.core.storage.TitleLanguage
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -31,6 +32,19 @@ data class Selected(
     val readerDirection: Int? = null,
     val readerLayout: Int? = null,
     val readerDualPage: Int? = null,
+    val sourceId: Long? = null,
+    val sourceName: String? = null,
+    val manualOverride: Boolean = false,
+)
+
+@Serializable
+data class BackupSourceMapping(
+    val sourceId: Long,
+    val sourceName: String? = null,
+    val showUrl: String,
+    val title: String,
+    val thumbnailUrl: String? = null,
+    val isAnime: Boolean,
 )
 
 @Serializable
@@ -144,6 +158,17 @@ data class Media(
 
     fun mainName(): String = nameMal ?: name ?: nameRomaji.ifBlank { userPreferredName }
     fun mangaName(): String = if (countryOfOrigin != "JP") mainName() else nameRomaji.ifBlank { userPreferredName }
+
+    fun displayTitle(language: TitleLanguage = TitleLanguage.ENGLISH): String = when (language) {
+        TitleLanguage.ENGLISH ->
+            name?.takeIf { it.isNotBlank() }
+                ?: nameMal?.takeIf { it.isNotBlank() }
+                ?: userPreferredName.ifBlank { nameRomaji }
+        TitleLanguage.ROMAJI ->
+            nameRomaji.ifBlank { userPreferredName.ifBlank { name.orEmpty() } }
+        TitleLanguage.ANILIST_PREFERRED ->
+            userPreferredName.ifBlank { name ?: nameRomaji }
+    }
 }
 
 @Serializable

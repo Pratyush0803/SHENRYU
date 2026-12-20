@@ -1,9 +1,12 @@
 package app.shenryu.feature.userlist
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,6 +15,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
@@ -21,12 +26,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -43,6 +48,7 @@ import app.shenryu.core.model.Media
 import app.shenryu.core.ui.ErrorStateView
 import app.shenryu.core.ui.MediaCompactCard
 import app.shenryu.core.ui.MediaLargeCard
+import app.shenryu.ui.theme.LocalTitleLanguage
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -111,16 +117,35 @@ fun UserListScreen(
                 .padding(padding),
         ) {
             if (tabNames.isNotEmpty()) {
-                PrimaryScrollableTabRow(selectedTabIndex = state.selectedTabIndex) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     tabNames.forEachIndexed { index, name ->
                         val count = state.lists[name]?.size ?: 0
-                        Tab(
-                            selected = state.selectedTabIndex == index,
+                        val selected = state.selectedTabIndex == index
+                        Surface(
                             onClick = { viewModel.selectTab(index) },
-                            text = { Text("$name ($count)") },
-                        )
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            ),
+                        ) {
+                            Text(
+                                text = "$name ($count)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
+                        }
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
 
             when {
@@ -146,7 +171,7 @@ fun UserListScreen(
                             val total = media.anime?.totalEpisodes ?: media.manga?.totalChapters
                             val prog = media.userProgress?.let { p -> if (total != null) "$p/$total" else "$p" }
                             MediaCompactCard(
-                                title = media.userPreferredName,
+                                title = media.displayTitle(LocalTitleLanguage.current),
                                 coverUrl = media.cover,
                                 score = if (media.userScore > 0) media.userScore else media.meanScore,
                                 progressText = prog,
@@ -167,7 +192,7 @@ fun UserListScreen(
                             val total = media.anime?.totalEpisodes ?: media.manga?.totalChapters
                             val prog = media.userProgress?.let { p -> if (total != null) "Progress: $p/$total" else "Progress: $p" }
                             MediaLargeCard(
-                                title = media.userPreferredName,
+                                title = media.displayTitle(LocalTitleLanguage.current),
                                 subtitle = prog,
                                 coverUrl = media.cover,
                                 bannerUrl = media.banner,

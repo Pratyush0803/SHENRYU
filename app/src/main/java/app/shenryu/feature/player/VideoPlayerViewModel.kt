@@ -114,6 +114,7 @@ class VideoPlayerViewModel(
         val media = state.media ?: return
         val ep = state.currentEpisode ?: return
         viewModelScope.launch {
+            if (settingsStore.getUiSettings().incognitoMode) return@launch
             if (settingsStore.getPlayerSettings().alwaysContinue) {
                 cacheStore.save("pos_${media.id}_${ep.number}", positionMs)
             }
@@ -130,10 +131,13 @@ class VideoPlayerViewModel(
 
         val fraction = positionMs.toFloat() / durationMs.toFloat()
         if (fraction >= settings.watchPercentage) {
-            if (settings.askIndividual) {
-                _uiState.update { it.copy(askProgressUpdate = true) }
-            } else {
-                confirmProgressUpdate()
+            viewModelScope.launch {
+                if (settingsStore.getUiSettings().incognitoMode) return@launch
+                if (settings.askIndividual) {
+                    _uiState.update { it.copy(askProgressUpdate = true) }
+                } else {
+                    confirmProgressUpdate()
+                }
             }
         }
     }
@@ -144,7 +148,7 @@ class VideoPlayerViewModel(
         val ep = state.currentEpisode ?: return
         _uiState.update { it.copy(askProgressUpdate = false, progressUpdatedForCurrentEp = true) }
         viewModelScope.launch {
-            progressSyncUseCase(media, ep.number)
+            progressSyncUseCase(media, ep.number, ep.link)
         }
     }
 
