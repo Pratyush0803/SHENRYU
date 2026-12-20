@@ -2,6 +2,12 @@
 
 All notable changes to **SHENRYU** are documented in this file.
 
+## [1.0.1] - 2026-12-20
+
+### Fixed
+- Fixed an immediate startup crash (`IllegalAccessError` in `WorkManagerInitializer` / Kotlin stdlib multifile facades) on release builds caused by scoped R8 package obfuscation.
+- Hardened ProGuard/R8 keep rules for `app.shenryu.core` serialization models, `androidx.startup` / WorkManager, and dynamically loaded external extension dependencies (`okhttp3`, `jsoup`, `quickjs`, `injekt`, `kotlinx.serialization`).
+
 ## [1.0.0] - 2026-12-20
 
 ### Added

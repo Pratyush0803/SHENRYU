@@ -1,8 +1,9 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# Keep package and class boundaries intact so Kotlin stdlib multifile facades
+# (e.g., StringsKt) and dynamically loaded extension APKs never hit IllegalAccessError.
+-dontobfuscate
+
+-keepattributes *Annotation*, InnerClasses, Signature, Exceptions
+-keep,allowshrinking class * extends uy.kohesive.injekt.api.FullTypeReference
 
 # Extension APK compatibility shims (Mihon / Aniyomi / Tachiyomi APIs loaded dynamically)
 -keep class eu.kanade.tachiyomi.** { *; }
@@ -10,17 +11,44 @@
 -keep class tachiyomi.** { *; }
 -keep class aniyomi.** { *; }
 -keep class mihon.** { *; }
+-keep class dev.mihon.injekt.** { *; }
 -keep class uy.kohesive.injekt.** { *; }
 -keep class rx.** { *; }
 -dontwarn eu.kanade.tachiyomi.**
 -dontwarn uy.kohesive.injekt.**
 -dontwarn rx.**
+-dontwarn androidx.window.extensions.**
+-dontwarn androidx.window.sidecar.**
+-dontwarn sun.misc.**
+-dontwarn com.google.re2j.**
 
-# App BuildConfig, DI, and kotlinx.serialization models (including GitHub release updater & backup)
+# Common dependencies accessed dynamically by external extension APKs
+-keep,allowoptimization class androidx.preference.** { public protected *; }
+-keep,allowoptimization class kotlin.** { public protected *; }
+-keep,allowoptimization class kotlin.time.** { public protected *; }
+-keep,allowoptimization class kotlinx.coroutines.** { public protected *; }
+-keep,allowoptimization class kotlinx.serialization.** { public protected *; }
+-keep,allowoptimization class okhttp3.** { public protected *; }
+-keep,allowoptimization class okio.** { public protected *; }
+-keep,allowoptimization class org.jsoup.** { public protected *; }
+-keep,allowoptimization class app.cash.quickjs.** { public protected *; }
+-keep,allowoptimization class com.squareup.zstd.** { public protected *; }
+
+# Keep Android startup / WorkManager / Application entrypoints & Koin modules
+-keep class app.shenryu.ShenryuApp { *; }
+-keep class app.shenryu.MainActivity { *; }
+-keep class app.shenryu.MainDarkActivity { *; }
+-keep class app.shenryu.MainSystemActivity { *; }
 -keep class app.shenryu.BuildConfig { *; }
--keepattributes *Annotation*, InnerClasses, Signature
+-keep class app.shenryu.worker.** { *; }
+-keep class androidx.work.** { *; }
+-keep class androidx.startup.** { *; }
+
+# kotlinx.serialization models & serializers across data, core, and parsers
 -keep,includedescriptorclasses class app.shenryu.data.** { *; }
--keepclassmembers class app.shenryu.data.** {
+-keep,includedescriptorclasses class app.shenryu.core.** { *; }
+-keep,includedescriptorclasses class app.shenryu.parsers.** { *; }
+-keepclassmembers class app.shenryu.** {
     *** Companion;
     kotlinx.serialization.KSerializer serializer(...);
 }
@@ -28,3 +56,18 @@
     *** Companion;
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keepclassmembers class okhttp3.MultipartBody$Builder { *; }
+
+# RxJava 1.x unsafe internals
+-keepclassmembers class rx.internal.util.unsafe.*ArrayQueue*Field* {
+    long producerIndex;
+    long consumerIndex;
+}
+-keepclassmembers class rx.internal.util.unsafe.BaseLinkedQueueProducerNodeRef {
+    rx.internal.util.atomic.LinkedQueueNode producerNode;
+}
+-keepclassmembers class rx.internal.util.unsafe.BaseLinkedQueueConsumerNodeRef {
+    rx.internal.util.atomic.LinkedQueueNode consumerNode;
+}
+-dontnote rx.internal.util.PlatformDependent
+-dontnote kotlinx.serialization.**
