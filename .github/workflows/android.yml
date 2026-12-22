@@ -108,7 +108,7 @@ jobs:
           set -euo pipefail
           [[ "$ANILIST_CLIENT_ID" != 0000 && "$MAL_CLIENT_ID" != 0000 ]]
           : "${KEYSTORE_B64:?}" "${KEYSTORE_PASSWORD:?}" "${KEY_ALIAS:?}" "${KEY_PASSWORD:?}"
-          trap 'rm -f /tmp/release.jks' EXIT
+          trap 'rm -f /tmp/release.jks /tmp/release.der' EXIT
           umask 077
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > /tmp/release.jks
@@ -118,14 +118,51 @@ jobs:
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
           fi
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          expected=$(keytool -exportcert -keystore /tmp/release.jks -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d' ' -f1)
-          mkdir verified
-          for apk in app/build/outputs/apk/release/*-release.apk; do
-            "$signer" verify --print-certs "$apk" | grep -F "Signer #1 certificate SHA-256 digest: $expected"
+          sdk_dir="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$sdk_dir" ]; then
+            echo "::error::ANDROID_HOME / ANDROID_SDK_ROOT is not set"
+            exit 1
+          fi
+          signer=$(find "$sdk_dir/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1 || true)
+          if [ -z "$signer" ] || [ ! -x "$signer" ]; then
+            echo "::error::Could not locate executable apksigner under $sdk_dir/build-tools"
+            ls -la "$sdk_dir/build-tools" || true
+            exit 1
+          fi
+          keytool -exportcert -keystore /tmp/release.jks -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" -file /tmp/release.der
+          expected=$(sha256sum /tmp/release.der | awk '{print tolower($1)}')
+          echo "Using apksigner: $signer"
+          echo "Expected signer SHA-256: $expected"
+          echo "Release APKs:"
+          ls -la app/build/outputs/apk/release/
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*-release.apk)
+          if [ ${#apks[@]} -eq 0 ]; then
+            echo "::error::No signed *-release.apk files found"
+            exit 1
+          fi
+          mkdir -p verified
+          for apk in "${apks[@]}"; do
+            echo "Verifying $apk..."
+            if ! cert_out=$("$signer" verify --print-certs "$apk" 2>&1); then
+              echo "::error::apksigner verification failed for $apk"
+              echo "$cert_out"
+              exit 1
+            fi
+            actual=$(printf '%s\n' "$cert_out" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2)}' | tr -d '[:space:]')
+            if [ -z "$actual" ] || [ "$actual" != "$expected" ]; then
+              echo "::error::Signer digest mismatch for $apk (expected=$expected, actual=${actual:-<empty>})"
+              echo "$cert_out"
+              exit 1
+            fi
+            echo "Verified $apk (SHA-256: $actual)"
             cp "$apk" verified/
           done
-          test -f verified/app-universal-release.apk
+          if [ ! -f verified/app-universal-release.apk ]; then
+            echo "::error::Missing verified/app-universal-release.apk"
+            ls -la verified/
+            exit 1
+          fi
 
       - name: Upload Build APK Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
