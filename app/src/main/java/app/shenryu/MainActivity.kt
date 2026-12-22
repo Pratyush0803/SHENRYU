@@ -310,9 +310,8 @@ open class MainActivity : ComponentActivity() {
         private const val ALIAS_SYSTEM = "app.shenryu.LauncherSystem"
 
         fun targetActivityClass(darkMode: Boolean?): Class<out MainActivity> = when (darkMode) {
-            false -> MainActivity::class.java
             true -> MainDarkActivity::class.java
-            null -> MainSystemActivity::class.java
+            else -> MainActivity::class.java
         }
 
         fun applyAppNightMode(context: Context, darkMode: Boolean?) {
@@ -320,10 +319,10 @@ open class MainActivity : ComponentActivity() {
                 runCatching {
                     val uiModeManager = context.getSystemService(UiModeManager::class.java)
                     if (uiModeManager != null) {
-                        val mode = when (darkMode) {
-                            true -> UiModeManager.MODE_NIGHT_YES
-                            false -> UiModeManager.MODE_NIGHT_NO
-                            null -> UiModeManager.MODE_NIGHT_AUTO
+                        val mode = if (darkMode == true) {
+                            UiModeManager.MODE_NIGHT_YES
+                        } else {
+                            UiModeManager.MODE_NIGHT_NO
                         }
                         uiModeManager.setApplicationNightMode(mode)
                     }
@@ -336,11 +335,7 @@ open class MainActivity : ComponentActivity() {
             runCatching {
                 val pm = context.packageManager
                 val pkg = context.packageName
-                val targetAlias = when (darkMode) {
-                    false -> ALIAS_LIGHT
-                    true -> ALIAS_DARK
-                    null -> ALIAS_SYSTEM
-                }
+                val targetAlias = if (darkMode == true) ALIAS_DARK else ALIAS_LIGHT
                 val aliases = listOf(ALIAS_LIGHT, ALIAS_DARK, ALIAS_SYSTEM)
 
                 fun isEffectivelyEnabled(alias: String): Boolean {

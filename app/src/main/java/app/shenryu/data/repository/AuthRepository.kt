@@ -1,13 +1,13 @@
 package app.shenryu.data.repository
 
+import kotlinx.coroutines.sync.withLock
+
 import android.content.Context
 import android.net.Uri
 import app.shenryu.core.model.UserProfile
 import app.shenryu.core.storage.TokenStore
 import app.shenryu.data.anilist.AnilistClient
 import app.shenryu.data.anilist.AnilistQueries
-import app.shenryu.data.discord.DiscordRpcClient
-import app.shenryu.data.discord.DiscordUser
 import app.shenryu.data.mal.MalClient
 import app.shenryu.data.mal.MalUser
 import kotlinx.coroutines.flow.Flow
@@ -21,11 +21,9 @@ class AuthRepository(
     private val anilistClient: AnilistClient,
     private val anilistQueries: AnilistQueries,
     private val malClient: MalClient,
-    private val discordRpcClient: DiscordRpcClient,
 ) {
     val isAnilistLoggedIn: Flow<Boolean> = tokenStore.anilistTokenFlow.map { !it.isNullOrBlank() }
     val isMalLoggedIn: Flow<Boolean> = tokenStore.malTokenFlow.map { it != null }
-    val isDiscordLoggedIn: Flow<Boolean> = tokenStore.discordTokenFlow.map { !it.isNullOrBlank() }
 
     private val _userProfile = MutableStateFlow<UserProfile?>(null)
     val userProfile: StateFlow<UserProfile?> = _userProfile.asStateFlow()
@@ -33,18 +31,19 @@ class AuthRepository(
     private val _malUser = MutableStateFlow<MalUser?>(null)
     val malUser: StateFlow<MalUser?> = _malUser.asStateFlow()
 
-    private val _discordUser = MutableStateFlow<DiscordUser?>(null)
-    val discordUser: StateFlow<DiscordUser?> = _discordUser.asStateFlow()
-
-    suspend fun loadSessions(forceRefresh: Boolean = false) {
+    suspend fun loadSessions(forceRefresh: Boolean = false) = tokenStore.sessionLock.withLock {
+        tokenStore.clearDiscordToken()
         if (tokenStore.getAnilistToken() != null) {
-            anilistQueries.getUserData(forceRefresh)?.let { _userProfile.value = it }
+            anilistQueries.getUserData(forceRefresh)?.let {
+                _userProfile.value = it
+                tokenStore.bindOwner(false, it.id)
+            }
         }
         if (tokenStore.getMalToken() != null) {
-            malClient.getUserData(forceRefresh)?.let { _malUser.value = it }
-        }
-        if (tokenStore.getDiscordToken() != null) {
-            discordRpcClient.getUserData(forceRefresh)?.let { _discordUser.value = it }
+            malClient.getUserData(forceRefresh)?.let {
+                _malUser.value = it
+                tokenStore.bindOwner(true, it.id)
+            }
         }
     }
 
@@ -52,11 +51,15 @@ class AuthRepository(
 
     suspend fun launchMalLogin(context: Context) = malClient.launchOAuth(context)
 
-    suspend fun handleOAuthRedirect(uri: Uri): Boolean {
-        if (uri.scheme != "shenryu") return false
+    suspend fun handleOAuthRedirect(uri: Uri): Boolean = tokenStore.sessionLock.withLock {
+        if (!uri.isHierarchical || !uri.path.isNullOrEmpty() || uri.port != -1 || uri.userInfo != null) return false
+        if (uri.scheme != app.shenryu.BuildConfig.OAUTH_SCHEME) return false
         return when (uri.host) {
             "anilist" -> anilistClient.handleOAuthRedirect(uri).also { ok ->
-                if (ok) _userProfile.value = anilistQueries.getUserData(forceRefresh = true)
+                if (ok) {
+                    anilistQueries.clearSessionCache()
+                    _userProfile.value = anilistQueries.getUserData(forceRefresh = true)
+                }
             }
             "mal" -> malClient.handleOAuthRedirect(uri).also { ok ->
                 if (ok) _malUser.value = malClient.getUserData(forceRefresh = true)
@@ -65,26 +68,15 @@ class AuthRepository(
         }
     }
 
-    suspend fun saveDiscordToken(token: String) {
-        tokenStore.saveDiscordToken(token)
-        _discordUser.value = discordRpcClient.getUserData(forceRefresh = true)
-    }
-
-    suspend fun logoutAnilist() {
+    suspend fun logoutAnilist() = tokenStore.sessionLock.withLock {
         tokenStore.clearAnilistToken()
         anilistQueries.clearSessionCache()
         _userProfile.value = null
     }
 
-    suspend fun logoutMal() {
+    suspend fun logoutMal() = tokenStore.sessionLock.withLock {
         tokenStore.clearMalToken()
         malClient.clearSessionCache()
         _malUser.value = null
-    }
-
-    suspend fun logoutDiscord() {
-        discordRpcClient.close()
-        tokenStore.clearDiscordToken()
-        _discordUser.value = null
     }
 }

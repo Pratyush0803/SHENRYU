@@ -83,3 +83,13 @@ data class LibraryEntryWithCategories(
     )
     val categories: List<CustomCategoryEntity>,
 )
+
+// Separate rows allow one provider to acknowledge a change while another retries.
+@Entity(tableName = "tracker_outbox")
+data class TrackerOperation(
+    @PrimaryKey(autoGenerate = true) val sequence: Long = 0,
+    val entryKey: String,
+    val mal: Boolean,
+    val owner: Int,
+    val payload: String,
+)

@@ -16,30 +16,44 @@ class SourceRegistry(
     private val extensionManager: ExtensionManager,
 ) {
     fun getAnimeParsers(includeAdult: Boolean): List<AnimeParser> {
-        val ext = extensionManager.animeParsers.value
+        val ext = extensionManager.animeParsers.value.filter { includeAdult || !it.isNSFW }
         return if (ext.isNotEmpty()) ext + animeDummy else listOf(animeDummy)
     }
 
     fun getMangaParsers(includeAdult: Boolean): List<MangaParser> {
-        val ext = extensionManager.mangaParsers.value
+        val ext = extensionManager.mangaParsers.value.filter { includeAdult || !it.isNSFW }
         return if (ext.isNotEmpty()) ext + mangaDummy else listOf(mangaDummy)
     }
 
     fun getNovelParsers(): List<NovelParser> = listOf(novelDummy)
 
+    fun resolveIndex(media: Media, selected: app.shenryu.core.model.Selected): Int {
+        val parsers: List<BaseParser> = if (media.isAnime) getAnimeParsers(media.isAdult) else getMangaParsers(media.isAdult)
+        val id = selected.sourceId
+        if (id != null) return parsers.indexOfFirst {
+            when (it) {
+                is app.shenryu.parsers.extensions.DynamicAnimeExtensionAdapter -> it.sourceId == id
+                is app.shenryu.parsers.extensions.DynamicMangaExtensionAdapter -> it.sourceId == id
+                else -> false
+            }
+        }
+        val name = selected.sourceName
+        return if (name.isNullOrBlank()) selected.source else parsers.indexOfFirst { it.name.equals(name, true) }
+    }
+
     fun getAnimeParser(index: Int, includeAdult: Boolean): AnimeParser {
         val list = getAnimeParsers(includeAdult)
-        return list.getOrElse(index) { list.first() }
+        return list.getOrNull(index) ?: animeDummy
     }
 
     fun getMangaParser(index: Int, includeAdult: Boolean): MangaParser {
         val list = getMangaParsers(includeAdult)
-        return list.getOrElse(index) { list.first() }
+        return list.getOrNull(index) ?: mangaDummy
     }
 
     fun getNovelParser(index: Int): NovelParser {
         val list = getNovelParsers()
-        return list.getOrElse(index) { list.first() }
+        return list.getOrNull(index) ?: novelDummy
     }
 
     suspend fun loadEpisodesFromMedia(index: Int, media: Media): Map<String, Episode> {

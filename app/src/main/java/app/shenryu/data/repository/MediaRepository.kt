@@ -1,5 +1,11 @@
 package app.shenryu.data.repository
 
+import app.shenryu.core.network.NetworkDefaults
+
+import app.shenryu.core.storage.db.TrackerOperation
+
+import kotlinx.coroutines.sync.withLock
+
 import app.shenryu.core.model.Author
 import app.shenryu.core.model.AnimeInfo
 import app.shenryu.core.model.BackupSourceMapping
@@ -30,6 +36,27 @@ import app.shenryu.data.metadata.TraceMoeApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+
+internal fun shouldAdvanceAutomatically(remoteStatus: String?, current: Int, target: Int): Boolean =
+    !remoteStatus.equals("COMPLETED", ignoreCase = true) &&
+        (remoteStatus == null || target > current)
+
+@kotlinx.serialization.Serializable
+internal data class TrackerChange(
+    val media: Media,
+    val progress: Int? = null,
+    val score: Int? = null,
+    val repeat: Int? = null,
+    val notes: String? = null,
+    val status: String? = null,
+    val private: Boolean? = null,
+    val startedAt: FuzzyDate? = null,
+    val completedAt: FuzzyDate? = null,
+    val customLists: List<String>? = null,
+    val favorite: Boolean? = null,
+    val delete: Boolean = false,
+    val automatic: Boolean = false,
+)
 
 class MediaRepository(
     private val anilistQueries: AnilistQueries,
@@ -95,15 +122,8 @@ class MediaRepository(
             val isAnime = entry.mediaType.equals("ANIME", ignoreCase = true)
             val resolvedId = entry.mediaId ?: -((entry.url.hashCode().absoluteValue).coerceAtLeast(1))
             val mapKey = "$isAnime:$resolvedId"
-            val existing = byKey[mapKey]
-            val media = if (existing != null) {
-                existing.copy(
-                    userProgress = maxOf(existing.userProgress ?: 0, entry.progress),
-                    userStatus = existing.userStatus ?: entry.status,
-                    userUpdatedAt = existing.userUpdatedAt ?: (entry.updatedAtMs / 1000L),
-                    isFav = existing.isFav || entry.favorite,
-                )
-            } else {
+            if (mapKey in byKey) continue
+            val media =
                 Media(
                     id = resolvedId,
                     name = entry.title,
@@ -118,7 +138,6 @@ class MediaRepository(
                 ).also { created ->
                     if (created.id < 0) saveSourceMedia(created)
                 }
-            }
             byKey[mapKey] = media
         }
         return byKey.values.toList()
@@ -206,27 +225,8 @@ class MediaRepository(
     }
 
     suspend fun toggleFavorite(media: Media): Boolean {
-        val nextFav = !(localLibraryStore.getEntry(media.isAnime, media.id)?.isFav ?: media.isFav)
-        var syncedRemotely = false
-        if (media.id > 0 && !tokenStore.getAnilistToken().isNullOrBlank()) {
-            syncedRemotely = runCatching { anilistMutations.toggleFav(media.isAnime, media.id) }.getOrDefault(false)
-        }
-        val prev = localLibraryStore.getEntry(media.isAnime, media.id)
-        if (prev != null) {
-            localLibraryStore.addOrUpdateEntry(
-                media = media,
-                isFav = nextFav,
-                pendingTrackerSync = prev.pendingTrackerSync || !syncedRemotely,
-            )
-        } else {
-            localLibraryStore.addOrUpdateEntry(
-                media = media,
-                status = media.userStatus ?: LocalLibraryState.KEY_CURRENT,
-                isFav = nextFav,
-                pendingTrackerSync = !syncedRemotely,
-            )
-        }
-        notifyRefresh()
+        val target = !(localLibraryStore.getEntry(media.isAnime, media.id)?.isFav ?: media.isFav)
+        commit(TrackerChange(media, favorite = target))
         return true
     }
 
@@ -235,106 +235,103 @@ class MediaRepository(
         status: String = LocalLibraryState.KEY_CURRENT,
         categoryIds: Set<String>? = null,
     ): LocalLibraryEntry {
-        val prevProgress = localLibraryStore.getEntry(media.isAnime, media.id)?.progress ?: media.userProgress ?: 0
-        var syncedRemotely = false
-        if (media.id > 0 && !tokenStore.getAnilistToken().isNullOrBlank()) {
-            syncedRemotely = runCatching {
-                anilistMutations.editList(
-                    mediaId = media.id,
-                    status = status,
-                    progress = prevProgress,
-                )
-            }.getOrDefault(false)
-            if (syncedRemotely) {
-                malClient.editList(
-                    idMal = media.idMal,
-                    isAnime = media.isAnime,
-                    progress = prevProgress,
-                    status = status,
-                )
-            }
-        }
-        val entry = localLibraryStore.addOrUpdateEntry(
-            media = media,
-            status = status,
-            categoryIds = categoryIds,
-            pendingTrackerSync = !syncedRemotely,
-        )
-        notifyRefresh()
-        return entry
+        commit(TrackerChange(media, status = status), categoryIds)
+        return requireNotNull(localLibraryStore.getEntry(media.isAnime, media.id))
     }
 
     suspend fun setLibraryCategories(media: Media, categoryIds: Set<String>, status: String? = null) {
-        val prev = localLibraryStore.getEntry(media.isAnime, media.id)
-        val prog = prev?.progress ?: media.userProgress ?: 0
-        var syncedRemotely = false
-        if (status != null && media.id > 0 && !tokenStore.getAnilistToken().isNullOrBlank()) {
-            syncedRemotely = runCatching {
-                anilistMutations.editList(mediaId = media.id, status = status, progress = prog)
-            }.getOrDefault(false)
-            if (syncedRemotely) {
-                malClient.editList(
-                    idMal = media.idMal,
-                    isAnime = media.isAnime,
-                    progress = prog,
-                    status = status,
-                )
-            }
-        }
-        val pending = when {
-            status != null && !syncedRemotely -> true
-            prev == null -> !syncedRemotely
-            else -> prev.pendingTrackerSync
-        }
-        localLibraryStore.addOrUpdateEntry(
-            media = media,
-            status = status,
-            categoryIds = categoryIds,
-            pendingTrackerSync = pending,
-        )
+        if (status != null) commit(TrackerChange(media, status = status), categoryIds)
+        else localLibraryStore.addOrUpdateEntry(media, categoryIds = categoryIds)
         notifyRefresh()
     }
 
-    suspend fun syncRemoteEntry(
-        media: Media,
-        progress: Int? = null,
-        score: Int? = null,
-        repeat: Int? = null,
-        notes: String? = null,
-        status: String? = null,
-        private: Boolean? = null,
-        startedAt: FuzzyDate? = null,
-        completedAt: FuzzyDate? = null,
-        customLists: List<String>? = null,
-    ): Boolean {
-        if (media.id <= 0 || tokenStore.getAnilistToken().isNullOrBlank()) return false
-        val ok = runCatching {
-            anilistMutations.editList(
-                mediaId = media.id,
-                progress = progress,
-                score = score,
-                repeat = repeat,
-                notes = notes,
-                status = status,
-                private = private,
-                startedAt = startedAt,
-                completedAt = completedAt,
-                customLists = customLists,
-            )
-        }.getOrDefault(false)
-        if (ok) {
-            malClient.editList(
-                idMal = media.idMal,
-                isAnime = media.isAnime,
-                progress = progress,
-                score = score,
-                status = status ?: media.userStatus ?: "CURRENT",
-                rewatch = repeat,
-                start = startedAt,
-                end = completedAt,
-            )
+    suspend fun restoreEntry(
+        media: Media, progress: Int, status: String, favorite: Boolean, categories: Set<String>, sync: Boolean,
+        aniOwner: Int?, malOwner: Int?,
+    ): Boolean = commit(
+        TrackerChange(media, progress = progress, status = status, automatic = true),
+        categories, upload = sync, importedFavorite = favorite, restoreOwners = mapOf(false to aniOwner, true to malOwner),
+    )
+
+    // Persist the exact change and its account in the same transaction as the library edit.
+    private suspend fun commit(
+        change: TrackerChange,
+        categories: Set<String>? = null,
+        upload: Boolean = true,
+        importedFavorite: Boolean? = null,
+        restoreOwners: Map<Boolean, Int?>? = null,
+    ): Boolean = tokenStore.sessionLock.withLock {
+        val media = change.media
+        val key = LocalLibraryState.mediaKey(media.isAnime, media.id)
+        val targets = if (upload && media.id > 0) listOf(false, true).mapNotNull { mal ->
+            if (mal && (media.idMal == null || change.favorite != null)) return@mapNotNull null
+            val owner = tokenStore.owner(mal) ?: return@mapNotNull null
+            if (restoreOwners != null && restoreOwners[mal] != owner) return@mapNotNull null
+            mal to owner
+        } else emptyList()
+        val jobs = localLibraryStore.transaction {
+            if (change.delete) {
+                forgetOperations(key)
+                localLibraryStore.removeEntry(media.isAnime, media.id)
+            } else {
+                localLibraryStore.addOrUpdateEntry(
+                    media, status = change.status, progress = change.progress, score = change.score,
+                    repeat = change.repeat, notes = change.notes, isFav = importedFavorite ?: change.favorite,
+                    categoryIds = categories, merge = change.automatic,
+                    pendingTrackerSync = targets.isNotEmpty() || hasOperations(key),
+                )
+            }
+            targets.map { (mal, owner) ->
+                val op = TrackerOperation(
+                    entryKey = key, mal = mal, owner = owner,
+                    payload = NetworkDefaults.json.encodeToString(TrackerChange.serializer(), change),
+                )
+                op.copy(sequence = enqueue(op))
+            }
         }
-        return ok
+        notifyRefresh()
+        val outcomes = jobs.map { deliver(it) }
+        outcomes.isNotEmpty() && outcomes.all { it }
+    }
+
+    internal suspend fun retry(operation: TrackerOperation): Boolean =
+        tokenStore.sessionLock.withLock { deliver(operation) }
+
+    private suspend fun deliver(operation: TrackerOperation): Boolean {
+        val dao = localLibraryStore.dao
+        if (tokenStore.owner(operation.mal) != operation.owner) return false
+        if (dao.firstSequence(operation.entryKey, operation.mal, operation.owner) != operation.sequence) return false
+        val sent = try {
+            val change = NetworkDefaults.json.decodeFromString(TrackerChange.serializer(), operation.payload)
+            if (operation.mal) sendMal(change) else sendAnilist(change)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            false
+        }
+        if (sent) localLibraryStore.transaction {
+            acknowledge(operation.sequence)
+            if (!hasOperations(operation.entryKey)) updatePendingTrackerSync(operation.entryKey, false)
+        }
+        return sent
+    }
+
+    private suspend fun sendAnilist(change: TrackerChange): Boolean = with(change) {
+        val current = anilistQueries.getMedia(media.id)?.takeIf { it.isAnime == media.isAnime && it.id == media.id }
+            ?: return false
+        if (delete) return current.userListId?.let { anilistMutations.deleteList(it) } ?: current.userStatus.isNullOrBlank()
+        if (favorite != null) return current.isFav == favorite || anilistMutations.toggleFav(media.isAnime, media.id)
+        if (automatic && !shouldAdvanceAutomatically(current.userStatus, current.userProgress ?: 0, progress ?: 0)) return true
+        anilistMutations.editList(media.id, progress, score, repeat, notes, status, private, startedAt, completedAt, customLists)
+    }
+
+    private suspend fun sendMal(change: TrackerChange): Boolean = with(change) {
+        val id = media.idMal ?: return false
+        val (remoteProgress, remoteStatus) = malClient.currentProgress(id, media.isAnime) ?: return false
+        if (delete) return remoteStatus == null || malClient.deleteList(media.isAnime, id)
+        if (automatic && !shouldAdvanceAutomatically(remoteStatus, remoteProgress, progress ?: 0)) return true
+        malClient.editList(id, media.isAnime, progress, score, status ?: media.userStatus ?: "CURRENT",
+            repeat, startedAt, completedAt)
     }
 
     suspend fun saveListEntry(
@@ -348,29 +345,10 @@ class MediaRepository(
         startedAt: FuzzyDate? = null,
         completedAt: FuzzyDate? = null,
         customLists: List<String>? = null,
+        automatic: Boolean = false,
     ): Boolean {
-        val syncedRemotely = syncRemoteEntry(
-            media = media,
-            progress = progress,
-            score = score,
-            repeat = repeat,
-            notes = notes,
-            status = status,
-            private = private,
-            startedAt = startedAt,
-            completedAt = completedAt,
-            customLists = customLists,
-        )
-        localLibraryStore.addOrUpdateEntry(
-            media = media,
-            status = status ?: media.userStatus ?: LocalLibraryState.KEY_CURRENT,
-            progress = progress,
-            score = score,
-            repeat = repeat,
-            notes = notes,
-            pendingTrackerSync = !syncedRemotely,
-        )
-        notifyRefresh()
+        commit(TrackerChange(media, progress, score, repeat, notes, status, private, startedAt, completedAt, customLists,
+            automatic = automatic))
         return true
     }
 
@@ -383,21 +361,13 @@ class MediaRepository(
         removeFromTrackers: Boolean = true,
     ): Boolean {
         if (items.isEmpty()) return true
-        localLibraryStore.removeEntries(items.map { it.isAnime to it.id })
-        removeImportedEntries(items)
-        if (removeFromTrackers && !tokenStore.getAnilistToken().isNullOrBlank()) {
-            for (media in items) {
-                val listId = media.userListId
-                if (listId != null) {
-                    val ok = runCatching { anilistMutations.deleteList(listId) }.getOrDefault(false)
-                    if (ok) {
-                        runCatching { malClient.deleteList(media.isAnime, media.idMal) }
-                    }
-                }
-            }
+        val outcomes = items.map { media ->
+            val sent = commit(TrackerChange(media, delete = true), upload = removeFromTrackers)
+            sent || !removeFromTrackers || media.id < 0 || (tokenStore.owner(false) == null && tokenStore.owner(true) == null)
         }
+        removeImportedEntries(items)
         notifyRefresh()
-        return true
+        return outcomes.all { it }
     }
 
     private suspend fun removeImportedEntries(items: Collection<Media>) {
@@ -424,7 +394,10 @@ class MediaRepository(
 
     suspend fun loadSelected(media: Media): Selected {
         cacheStore.load<Selected>("${media.isAnime}:${media.id}-select")?.let { return it }
-        cacheStore.load<Selected>("${media.id}-select")?.let { return it }
+        cacheStore.load<Selected>("${media.id}-select")?.let {
+            saveSelected(media.id, it, media.isAnime)
+            return it
+        }
         val general = settingsStore.getGeneralSettings()
         val initial = Selected(
             source = if (media.isAdult) 0 else if (media.isAnime) general.defaultAnimeSource else general.defaultMangaSource,
@@ -434,10 +407,7 @@ class MediaRepository(
         return initial
     }
 
-    suspend fun saveSelected(mediaId: Int, selected: Selected, isAnime: Boolean? = null) {
-        cacheStore.save("$mediaId-select", selected)
-        if (isAnime != null) {
-            cacheStore.save("${isAnime}:$mediaId-select", selected)
-        }
+    suspend fun saveSelected(mediaId: Int, selected: Selected, isAnime: Boolean) {
+        cacheStore.save("${isAnime}:$mediaId-select", selected)
     }
 }

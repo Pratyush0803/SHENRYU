@@ -1,5 +1,7 @@
 package app.shenryu.feature.browse
 
+import androidx.core.net.toUri
+
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -582,7 +584,7 @@ fun BrowseScreen(
                                         )
                                     }
                                     Surface(
-                                        onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl))) },
+                                        onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, apkUrl.toUri())) },
                                         shape = CircleShape,
                                         color = if (alreadyInstalled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary,
                                     ) {
@@ -972,7 +974,7 @@ private fun DiscoverGridPoster(
                             .padding(6.dp),
                     ) {
                         Text(
-                            text = String.format("%.1f", sc / 10f),
+                            text = String.format(androidx.compose.ui.platform.LocalLocale.current.platformLocale, "%.1f", sc / 10f),
                             style = MaterialTheme.shenryuColors.monoStyle,
                             color = Color(0xFF14120E),
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),

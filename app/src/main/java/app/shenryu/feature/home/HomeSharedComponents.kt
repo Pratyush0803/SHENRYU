@@ -36,7 +36,6 @@ import app.shenryu.core.model.Media
 import app.shenryu.core.model.UserProfile
 import app.shenryu.core.ui.MediaCompactCard
 import app.shenryu.core.ui.ShenryuImage
-import app.shenryu.data.discord.DiscordUser
 import app.shenryu.data.mal.MalUser
 import app.shenryu.ui.theme.LocalTitleLanguage
 import app.shenryu.ui.theme.shenryuColors
@@ -79,12 +78,10 @@ fun MediaCarouselSection(
 fun ProfileQuickSheet(
     user: UserProfile?,
     malUser: MalUser?,
-    discordUser: DiscordUser?,
     onDismiss: () -> Unit,
     onLoginAnilist: () -> Unit,
     onLogoutAnilist: () -> Unit,
     onToggleMal: () -> Unit,
-    onToggleDiscord: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -149,13 +146,6 @@ fun ProfileQuickSheet(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(onClick = onToggleMal),
-            )
-            ListItem(
-                headlineContent = { Text("Discord Rich Presence") },
-                supportingContent = { Text(discordUser?.username ?: "Configure in Settings") },
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onToggleDiscord),
             )
             ListItem(
                 headlineContent = { Text("Extensions") },

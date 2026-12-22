@@ -9,6 +9,24 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface LibraryDao {
+    @Query("SELECT MIN(sequence) FROM tracker_outbox WHERE entryKey = :key AND mal = :mal AND owner = :owner")
+    suspend fun firstSequence(key: String, mal: Boolean, owner: Int): Long?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM tracker_outbox WHERE entryKey = :key)")
+    suspend fun hasOperations(key: String): Boolean
+
+    @Insert
+    suspend fun enqueue(operation: TrackerOperation): Long
+
+    @Query("SELECT * FROM tracker_outbox ORDER BY sequence")
+    suspend fun operations(): List<TrackerOperation>
+
+    @Query("DELETE FROM tracker_outbox WHERE sequence = :sequence")
+    suspend fun acknowledge(sequence: Long)
+
+    @Query("DELETE FROM tracker_outbox WHERE entryKey = :key")
+    suspend fun forgetOperations(key: String)
+
 
     @Transaction
     @Query("SELECT * FROM library_entries ORDER BY updatedAtMs DESC")
@@ -22,10 +40,10 @@ interface LibraryDao {
     @Query("SELECT * FROM library_entries WHERE pendingTrackerSync = 1 ORDER BY updatedAtMs DESC")
     suspend fun getPendingTrackerSyncEntries(): List<LibraryEntryWithCategories>
 
-    @Query("SELECT COUNT(*) FROM library_entries WHERE pendingTrackerSync = 1")
+    @Query("SELECT COUNT(*) FROM tracker_outbox")
     fun observePendingTrackerSyncCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM library_entries WHERE pendingTrackerSync = 1")
+    @Query("SELECT COUNT(*) FROM tracker_outbox")
     suspend fun countPendingTrackerSync(): Int
 
     @Query("UPDATE library_entries SET pendingTrackerSync = :pending WHERE entryKey = :entryKey")
@@ -50,7 +68,7 @@ interface LibraryDao {
     @Query("SELECT * FROM category_order ORDER BY position ASC")
     suspend fun getCategoryOrder(): List<CategoryOrderEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @androidx.room.Upsert
     suspend fun upsertEntry(entry: LibraryEntryEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

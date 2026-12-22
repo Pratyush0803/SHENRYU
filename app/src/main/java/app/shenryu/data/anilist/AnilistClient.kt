@@ -1,5 +1,7 @@
 package app.shenryu.data.anilist
 
+import androidx.core.net.toUri
+
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -58,9 +60,13 @@ class AnilistClient(
     @PublishedApi internal val httpClient: HttpClient,
     private val tokenStore: TokenStore,
 ) {
+    private var login: Pair<String, Long>? = null
+
     fun launchOAuth(context: Context) {
-        val authUrl = "https://anilist.co/api/v2/oauth/authorize?client_id=${BuildConfig.ANILIST_CLIENT_ID}&response_type=token"
-        val uri = Uri.parse(authUrl)
+        val state = java.util.UUID.randomUUID().toString()
+        login = state to android.os.SystemClock.elapsedRealtime()
+        val authUrl = "https://anilist.co/api/v2/oauth/authorize?client_id=${BuildConfig.ANILIST_CLIENT_ID}&response_type=token&state=$state"
+        val uri = authUrl.toUri()
         try {
             CustomTabsIntent.Builder().build().launchUrl(context, uri)
         } catch (_: ActivityNotFoundException) {
@@ -69,10 +75,23 @@ class AnilistClient(
     }
 
     suspend fun handleOAuthRedirect(uri: Uri): Boolean {
-        val fragment = uri.fragment ?: return false
-        val token = Regex("access_token=([^&]+)").find(fragment)?.groupValues?.getOrNull(1)
-            ?: return false
-        tokenStore.saveAnilistToken(token)
+        val pending = login ?: return false
+        if (uri.host != "anilist" || android.os.SystemClock.elapsedRealtime() - pending.second > 600_000L) return false
+        val params = Uri.Builder().scheme("https").authority("localhost").encodedQuery(uri.encodedFragment).build()
+        if ((params.getQueryParameter("state") ?: uri.getQueryParameter("state")) != pending.first) return false
+        login = null
+        val token = params.getQueryParameter("access_token")?.takeIf { it.isNotBlank() } ?: return false
+        val viewer = runCatching {
+            val response = httpClient.postJson(
+                AnilistConstants.GRAPHQL_URL, """{"query":"{Viewer{id}}"}""",
+                mapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json"),
+            )
+            if (!response.isSuccessful) return false
+            val payload = response.parsed<JsonObject>(getJson())
+            ((payload["data"] as? JsonObject)?.get("Viewer") as? JsonObject)?.get("id")?.toString()?.toIntOrNull()
+        }.getOrNull() ?: return false
+        if (viewer <= 0) return false
+        tokenStore.saveAnilistToken(token, viewer)
         return true
     }
 
@@ -103,8 +122,12 @@ class AnilistClient(
             httpClient.postJson(AnilistConstants.GRAPHQL_URL, body, headers)
         }.getOrNull() ?: return null
 
-        if (!res.text.trimStart().startsWith("{")) return null
-        return runCatching { res.parsed<T>(getJson()) }.getOrNull()
+        if (!res.isSuccessful || !res.text.trimStart().startsWith("{")) return null
+        return runCatching {
+            val bodyJson = res.parsed<JsonObject>(getJson())
+            if (bodyJson.containsKey("errors")) return null
+            getJson().decodeFromJsonElement(kotlinx.serialization.serializer<T>(), bodyJson)
+        }.getOrNull()
     }
 
     @PublishedApi

@@ -196,8 +196,7 @@ class MediaDetailsViewModel(
         media: Media,
         currentSelected: Selected,
     ): Pair<Selected, String?> {
-        if (currentSelected.manualOverride) return currentSelected to null
-        val mapping = mediaRepository.loadBackupSourceMapping(media.isAnime, media.id)
+        val mapping = if (currentSelected.manualOverride) null else mediaRepository.loadBackupSourceMapping(media.isAnime, media.id)
         val targetSourceId = mapping?.sourceId ?: currentSelected.sourceId
         val targetSourceName = mapping?.sourceName ?: currentSelected.sourceName
         if (targetSourceId == null && targetSourceName.isNullOrBlank()) {
@@ -209,7 +208,7 @@ class MediaDetailsViewModel(
             val matchedIdx = parsers.indexOfFirst {
                 targetSourceId != null && (it as? DynamicAnimeExtensionAdapter)?.sourceId == targetSourceId
             }.takeIf { it >= 0 }
-                ?: targetSourceName?.let { sName ->
+                ?: targetSourceName?.takeIf { targetSourceId == null }?.let { sName ->
                     parsers.indexOfFirst { it.name.equals(sName, ignoreCase = true) }
                 }?.takeIf { it >= 0 }
             if (matchedIdx != null) {
@@ -240,13 +239,13 @@ class MediaDetailsViewModel(
                 }
                 return updated to null
             }
-            return currentSelected to (targetSourceName ?: targetSourceId?.let { "Extension #$it" })
+            return currentSelected.copy(source = -1) to (targetSourceName ?: targetSourceId?.let { "Extension #$it" })
         } else if (!media.isNovel) {
             val parsers = sourceRegistry.getMangaParsers(media.isAdult)
             val matchedIdx = parsers.indexOfFirst {
                 targetSourceId != null && (it as? DynamicMangaExtensionAdapter)?.sourceId == targetSourceId
             }.takeIf { it >= 0 }
-                ?: targetSourceName?.let { sName ->
+                ?: targetSourceName?.takeIf { targetSourceId == null }?.let { sName ->
                     parsers.indexOfFirst { it.name.equals(sName, ignoreCase = true) }
                 }?.takeIf { it >= 0 }
             if (matchedIdx != null) {
@@ -276,7 +275,7 @@ class MediaDetailsViewModel(
                 }
                 return updated to null
             }
-            return currentSelected to (targetSourceName ?: targetSourceId?.let { "Extension #$it" })
+            return currentSelected.copy(source = -1) to (targetSourceName ?: targetSourceId?.let { "Extension #$it" })
         }
         return currentSelected to null
     }
@@ -406,7 +405,7 @@ class MediaDetailsViewModel(
         _uiState.update { it.copy(media = updatedMedia) }
 
         val localExists = localLibraryStore.getEntry(media.isAnime, media.id) != null
-        val canRemoteSync = authRepository.isAnilistLoggedIn.first() && media.id > 0 &&
+        val canRemoteSync = (authRepository.isAnilistLoggedIn.first() || authRepository.isMalLoggedIn.first()) && media.id > 0 &&
             (localExists || !media.userStatus.isNullOrBlank())
         if (canRemoteSync) {
             mediaRepository.saveListEntry(
@@ -430,7 +429,7 @@ class MediaDetailsViewModel(
         val updatedMedia = media.copy(selected = updated)
         _uiState.update { it.copy(media = updatedMedia, selected = updated) }
         viewModelScope.launch {
-            mediaRepository.saveSelected(media.id, updated)
+            mediaRepository.saveSelected(media.id, updated, media.isAnime)
             loadContentForCurrentSource(updatedMedia, updated)
         }
     }
@@ -439,14 +438,14 @@ class MediaDetailsViewModel(
         val media = _uiState.value.media ?: return
         val updated = _uiState.value.selected.copy(recyclerReversed = !_uiState.value.selected.recyclerReversed)
         _uiState.update { it.copy(selected = updated) }
-        viewModelScope.launch { mediaRepository.saveSelected(media.id, updated) }
+        viewModelScope.launch { mediaRepository.saveSelected(media.id, updated, media.isAnime) }
     }
 
     fun setViewStyle(style: Int) {
         val media = _uiState.value.media ?: return
         val updated = _uiState.value.selected.copy(recyclerStyle = style)
         _uiState.update { it.copy(selected = updated) }
-        viewModelScope.launch { mediaRepository.saveSelected(media.id, updated) }
+        viewModelScope.launch { mediaRepository.saveSelected(media.id, updated, media.isAnime) }
     }
 
     private fun loadContentForCurrentSource(media: Media, selected: Selected) {
@@ -680,7 +679,7 @@ class MediaDetailsViewModel(
                 private = private,
                 startedAt = startedAt,
                 completedAt = completedAt,
-                customLists = customLists.takeIf { it.isNotEmpty() },
+                customLists = customLists,
             )
             if (ok) {
                 val refreshed = mediaRepository.getFullMediaDetails(media)
@@ -703,22 +702,22 @@ class MediaDetailsViewModel(
     fun deleteListEntry() {
         val media = _uiState.value.media ?: return
         viewModelScope.launch {
-            if (mediaRepository.deleteListEntry(media)) {
-                val refreshed = mediaRepository.getFullMediaDetails(media).copy(
-                    userStatus = null,
-                    userProgress = null,
-                    userScore = 0,
-                    userRepeat = 0,
-                    userListId = null,
-                    isFav = false,
+            val delivered = mediaRepository.deleteListEntry(media)
+            val refreshed = media.copy(
+                userStatus = null,
+                userProgress = null,
+                userScore = 0,
+                userRepeat = 0,
+                userListId = null,
+                isFav = false,
+            )
+            _uiState.update {
+                it.copy(
+                    media = refreshed,
+                    isInLibrary = false,
+                    assignedCategoryIds = emptySet(),
+                    error = if (delivered) null else "Removed locally. Tracker deletion queued for retry.",
                 )
-                _uiState.update {
-                    it.copy(
-                        media = refreshed,
-                        isInLibrary = false,
-                        assignedCategoryIds = emptySet(),
-                    )
-                }
             }
         }
     }

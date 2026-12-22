@@ -58,7 +58,7 @@ data class UpdatesUiState(
 )
 
 class UpdatesViewModel(
-    private val context: Context,
+    private val context: android.app.Application,
     private val authRepository: AuthRepository,
     private val mediaRepository: MediaRepository,
     private val extensionManager: ExtensionManager,
@@ -116,9 +116,7 @@ class UpdatesViewModel(
                         authRepository.loadSessions(forceRefresh = forceUser)
                     }
                     val downloadedTitles = runCatching {
-                        VideoDownloadHelper.listDownloads(context)
-                            .map { it.request.id.lowercase() }
-                            .toSet()
+                        VideoDownloadHelper.completedKeys(context)
                     }.getOrDefault(emptySet())
 
                     val animeSrcName = extensionManager.animeParsers.value.firstOrNull()?.name ?: "Anime Source"
@@ -203,7 +201,7 @@ class UpdatesViewModel(
                                 else -> "${(ageHours / 24L).coerceAtLeast(1L)}d ago"
                             }
                             val titleLower = media.mainName().lowercase()
-                            val downloaded = downloadedTitles.any { it.contains(titleLower) }
+                            val downloaded = media.isAnime && media.id.toString() in downloadedTitles
                             feedByKey[key] = UpdateFeedItem(
                                 media = recentMatch?.let { media.copy(anime = it.anime ?: media.anime) } ?: media,
                                 releaseLabel = if (isAnime) "EP ${latestNum.toString().padStart(2, '0')}" else "$unit $latestNum",

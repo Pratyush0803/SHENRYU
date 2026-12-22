@@ -1,5 +1,7 @@
 package app.shenryu.worker
 
+import kotlinx.coroutines.launch
+
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
@@ -61,33 +63,24 @@ class BackupRestoreCoordinator(
     private val context: Context? = null,
     private val backupDecoder: BackupDecoder,
     private val filesDirOverride: File? = null,
+    private val tokenStore: app.shenryu.core.storage.TokenStore? = null,
     private val enqueueWork: ((stagedPath: String, options: BackupImportOptions) -> Unit)? = null,
 ) {
     private val _state = MutableStateFlow(BackupRestoreUiState())
     val state: StateFlow<BackupRestoreUiState> = _state.asStateFlow()
 
     @Volatile
-    private var cachedArchive: BackupArchive? = null
+    private var activePath: String? = null
+    private val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
-    internal val stagedFile: File
-        get() = File(
-            filesDirOverride ?: requireNotNull(context) { "Context or filesDirOverride is required" }.filesDir,
-            STAGED_BACKUP_FILE,
-        )
-
+    @Synchronized
     fun startRestore(
         archive: BackupArchive,
         rawBytes: ByteArray?,
         options: BackupImportOptions,
         fileName: String? = null,
     ) {
-        val target = stagedFile
-        val bytesToPersist = rawBytes
-            ?: ProtoBuf { encodeDefaults = false }.encodeToByteArray(BackupArchive.serializer(), archive)
-        target.parentFile?.mkdirs()
-        target.writeBytes(bytesToPersist)
-        cachedArchive = archive
-
+        if (_state.value.isRunning) return
         val totalEntries = if (options.onlyFavorites) {
             archive.anime.count { it.favorite } + archive.manga.count { it.favorite }
         } else {
@@ -105,16 +98,26 @@ class BackupRestoreCoordinator(
             fileName = fileName,
         )
 
-        val dispatcher = enqueueWork ?: { stagedPath, importOptions ->
-            val appContext = requireNotNull(context) { "Context is required to enqueue WorkManager" }
-            enqueueWorkerRequest(appContext, stagedPath, importOptions)
+        val stage: suspend () -> Unit = {
+            try {
+                val dir = filesDirOverride ?: requireNotNull(context).noBackupFilesDir
+                dir.mkdirs()
+                val target = File.createTempFile("restore-", ".bin", dir)
+                activePath = target.absolutePath
+                target.writeBytes(rawBytes ?: ProtoBuf.encodeToByteArray(BackupArchive.serializer(), archive))
+                if (enqueueWork != null) enqueueWork.invoke(target.absolutePath, options)
+                else enqueueWorkerRequest(requireNotNull(context), target.absolutePath, options.copy(
+                    aniOwner = tokenStore?.owner(false), malOwner = tokenStore?.owner(true),
+                ))
+            } catch (e: Exception) {
+                markFailed(e.message ?: "Could not stage backup")
+            }
         }
-        dispatcher(target.absolutePath, options)
+        io.launch { stage() }
     }
 
     internal fun takeOrDecodeArchive(stagedPath: String): BackupArchive {
-        val cached = cachedArchive
-        if (cached != null) return cached
+        activePath = stagedPath
         return backupDecoder.decodeFile(File(stagedPath))
     }
 
@@ -127,9 +130,9 @@ class BackupRestoreCoordinator(
         )
     }
 
-    internal fun markCompleted(result: BackupImportResult) {
-        cachedArchive = null
-        runCatching { stagedFile.delete() }
+    internal fun markCompleted(result: BackupImportResult, path: String? = activePath) {
+        path?.let { File(it).delete() }
+        if (activePath == path) activePath = null
         val current = _state.value
         _state.value = current.copy(
             isRunning = false,
@@ -139,9 +142,9 @@ class BackupRestoreCoordinator(
         )
     }
 
-    internal fun markFailed(message: String) {
-        cachedArchive = null
-        runCatching { stagedFile.delete() }
+    internal fun markFailed(message: String, path: String? = activePath) {
+        path?.let { File(it).delete() }
+        if (activePath == path) activePath = null
         val current = _state.value
         _state.value = current.copy(
             isRunning = false,
@@ -160,7 +163,6 @@ class BackupRestoreCoordinator(
 
     companion object {
         private const val WORK_NAME = "shenryu_backup_restore"
-        private const val STAGED_BACKUP_FILE = "pending_backup_restore.bin"
 
         private fun enqueueWorkerRequest(
             context: Context,
@@ -168,6 +170,8 @@ class BackupRestoreCoordinator(
             options: BackupImportOptions,
         ) {
             val inputData = workDataOf(
+                "ani_owner" to (options.aniOwner ?: 0),
+                "mal_owner" to (options.malOwner ?: 0),
                 BackupRestoreWorker.KEY_STAGED_PATH to stagedPath,
                 BackupRestoreWorker.KEY_SYNC_TRACKERS to options.syncToTrackers,
                 BackupRestoreWorker.KEY_IMPORT_SOURCE_MAPPINGS to options.importSourceMappings,
@@ -179,9 +183,9 @@ class BackupRestoreCoordinator(
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
                 WORK_NAME,
-                ExistingWorkPolicy.REPLACE,
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
                 request,
-            )
+            ).result.get()
         }
     }
 }
@@ -197,12 +201,14 @@ class BackupRestoreWorker(
     override suspend fun doWork(): Result {
         val stagedPath = inputData.getString(KEY_STAGED_PATH)
         if (stagedPath.isNullOrBlank()) {
-            coordinator.markFailed("Missing backup file path")
+            coordinator.markFailed("Missing backup file path", null)
             return Result.failure()
         }
 
         val options = BackupImportOptions(
-            syncToTrackers = inputData.getBoolean(KEY_SYNC_TRACKERS, true),
+            aniOwner = inputData.getInt("ani_owner", 0).takeIf { it > 0 },
+            malOwner = inputData.getInt("mal_owner", 0).takeIf { it > 0 },
+            syncToTrackers = inputData.getBoolean(KEY_SYNC_TRACKERS, false),
             importSourceMappings = inputData.getBoolean(KEY_IMPORT_SOURCE_MAPPINGS, true),
             importRepos = inputData.getBoolean(KEY_IMPORT_REPOS, true),
             onlyFavorites = inputData.getBoolean(KEY_ONLY_FAVORITES, true),
@@ -219,7 +225,10 @@ class BackupRestoreWorker(
         }
 
         return try {
-            val archive = coordinator.takeOrDecodeArchive(stagedPath)
+            coordinator.updateProgress(BackupImportProgress(0, 0, "Opening backup"))
+            val archive = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                coordinator.takeOrDecodeArchive(stagedPath)
+            }
             var lastNotificationMs = 0L
             val result = backupImporter.import(archive, options) { progress ->
                 coordinator.updateProgress(progress)
@@ -235,18 +244,18 @@ class BackupRestoreWorker(
                     notifyProgress(progress)
                 }
             }
-            coordinator.markCompleted(result)
+            coordinator.markCompleted(result, stagedPath)
             notifyCompletion(
                 title = "Backup restore complete",
                 body = "Synced: ${result.syncedToTrackers} • Saved locally: ${result.matchedLocally} • Repos: ${result.reposAdded}",
             )
             Result.success()
         } catch (cancel: CancellationException) {
-            coordinator.markFailed("Backup restore cancelled")
+            // WorkManager may restart this request. Retain its private input until a terminal result.
             throw cancel
         } catch (err: Exception) {
             val msg = err.message ?: "Backup restore failed"
-            coordinator.markFailed(msg)
+            coordinator.markFailed(msg, stagedPath)
             notifyCompletion(
                 title = "Backup restore failed",
                 body = msg,

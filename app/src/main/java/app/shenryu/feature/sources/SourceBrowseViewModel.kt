@@ -115,10 +115,17 @@ class SourceBrowseViewModel(
         }
     }
 
+    private var generation = 0
+    private var submittedQuery = ""
+    private var submittedFilters = false
+
     fun loadFirstPage(useFilters: Boolean = false) {
         val parser = activeParser ?: return
         val mode = _uiState.value.listingMode
         val query = _uiState.value.query.trim()
+        val request = ++generation
+        submittedQuery = query
+        submittedFilters = useFilters || query.isBlank()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -134,6 +141,7 @@ class SourceBrowseViewModel(
                 BrowseListingMode.LATEST -> parser.loadLatest(1)
                 BrowseListingMode.SEARCH -> parser.searchPage(1, query, useFilters = useFilters || query.isBlank())
             }
+            if (request != generation) return@launch
             val errMsg = if (result.items.isEmpty()) {
                 parser.statusMessage.value.takeIf { it.isNotBlank() }
             } else {
@@ -156,14 +164,16 @@ class SourceBrowseViewModel(
         val parser = activeParser ?: return
         if (st.isLoading || st.isLoadingMore || !st.hasNextPage) return
 
+        val request = generation
         val nextPage = st.page + 1
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
             val result = when (st.listingMode) {
                 BrowseListingMode.POPULAR -> parser.loadPopular(nextPage)
                 BrowseListingMode.LATEST -> parser.loadLatest(nextPage)
-                BrowseListingMode.SEARCH -> parser.searchPage(nextPage, st.query.trim(), useFilters = true)
+                BrowseListingMode.SEARCH -> parser.searchPage(nextPage, submittedQuery, useFilters = submittedFilters)
             }
+            if (request != generation) return@launch
             val existingLinks = st.items.mapTo(HashSet()) { it.link }
             val merged = st.items + result.items.filter { existingLinks.add(it.link) }
             _uiState.update {
@@ -181,16 +191,21 @@ class SourceBrowseViewModel(
         val parser = activeParser ?: return
         val st = _uiState.value
         val isAnime = st.mediaType == "ANIME"
+        val sourceId = when (parser) {
+            is app.shenryu.parsers.extensions.DynamicAnimeExtensionAdapter -> parser.sourceId
+            is app.shenryu.parsers.extensions.DynamicMangaExtensionAdapter -> parser.sourceId
+            else -> null
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isOpeningItem = true) }
             val match = runCatching {
                 mediaRepository.search(type = st.mediaType, page = 1, perPage = 5, search = show.name)
-                    ?.results?.firstOrNull()
+                    ?.results?.let { app.shenryu.data.backup.BackupImporter.pickBestSearchMatch(show.name, it) }
             }.getOrNull()
 
             val targetId = if (match != null) {
                 val prev = mediaRepository.loadSelected(match)
-                mediaRepository.saveSelected(match.id, prev.copy(source = st.sourceIndex))
+                mediaRepository.saveSelected(match.id, prev.copy(source = st.sourceIndex, sourceName = parser.name, sourceId = sourceId, manualOverride = true), isAnime)
                 parser.saveShowResponse(match.id, show, selected = true)
                 match.id
             } else {
@@ -210,12 +225,13 @@ class SourceBrowseViewModel(
                     genres = details?.genres.orEmpty(),
                     status = details?.status,
                     format = parser.name,
+                    isAdult = parser.isNSFW,
                     selected = Selected(source = st.sourceIndex),
                     anime = if (isAnime) AnimeInfo(author = details?.author?.let { Author(id = "src", name = it) }) else null,
                     manga = if (!isAnime) MangaInfo(author = details?.author?.let { Author(id = "src", name = it) }) else null,
                 )
                 mediaRepository.saveSourceMedia(media)
-                mediaRepository.saveSelected(syntheticId, Selected(source = st.sourceIndex))
+                mediaRepository.saveSelected(syntheticId, Selected(source = st.sourceIndex, sourceName = parser.name, sourceId = sourceId, manualOverride = true), isAnime)
                 parser.saveShowResponse(syntheticId, show, selected = true)
                 syntheticId
             }

@@ -1,5 +1,7 @@
 package app.shenryu.data.mal
 
+import androidx.core.net.toUri
+
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -47,7 +49,7 @@ class MalClient(
 
         val requestUrl =
             "https://myanimelist.net/v1/oauth2/authorize?response_type=code&client_id=${BuildConfig.MAL_CLIENT_ID}&code_challenge=$codeChallenge"
-        val uri = Uri.parse(requestUrl)
+        val uri = requestUrl.toUri()
         try {
             CustomTabsIntent.Builder().build().launchUrl(context, uri)
         } catch (_: ActivityNotFoundException) {
@@ -67,10 +69,15 @@ class MalClient(
                     "code_verifier" to codeVerifier,
                     "grant_type" to "authorization_code",
                 ),
-            ).parsed<MalTokenData>(httpClient.json)
+            ).takeIf { it.isSuccessful }?.parsed<MalTokenData>(httpClient.json)?.takeIf { it.valid() }
         }.getOrNull() ?: return false
-        tokenStore.saveMalToken(res)
-        return true
+        val account = runCatching {
+            httpClient.get("$apiUrl/users/@me", headers = mapOf("Authorization" to "Bearer ${res.accessToken}"))
+                .takeIf { it.isSuccessful }?.parsed<MalUser>(httpClient.json)
+        }.getOrNull() ?: return false
+        if (account.id <= 0) return false
+        cachedUser = account
+        return tokenStore.saveMalToken(res, owner = account.id)
     }
 
     suspend fun getValidAccessToken(): String? {
@@ -84,9 +91,9 @@ class MalClient(
                     "grant_type" to "refresh_token",
                     "refresh_token" to current.refreshToken,
                 ),
-            ).parsed<MalTokenData>(httpClient.json)
+            ).takeIf { it.isSuccessful }?.parsed<MalTokenData>(httpClient.json)?.takeIf { it.valid() }
         }.getOrNull() ?: return null
-        tokenStore.saveMalToken(refreshed)
+        if (!tokenStore.saveMalToken(refreshed, previous = current)) return null
         return refreshed.accessToken
     }
 
@@ -103,6 +110,20 @@ class MalClient(
         return user
     }
 
+    suspend fun currentProgress(id: Int, anime: Boolean): Pair<Int, String?>? {
+        val token = getValidAccessToken() ?: return null
+        val response = httpClient.get(
+            "$apiUrl/${if (anime) "anime" else "manga"}/$id?fields=my_list_status",
+            headers = mapOf("Authorization" to "Bearer $token"),
+        )
+        if (!response.isSuccessful) return null
+        val body = response.parsed<kotlinx.serialization.json.JsonObject>(httpClient.json)
+        if (body["id"]?.toString() != id.toString()) return null
+        val status = body["my_list_status"] as? kotlinx.serialization.json.JsonObject ?: return 0 to null
+        val number = status[if (anime) "num_episodes_watched" else "num_chapters_read"]
+        return (number?.toString()?.toIntOrNull() ?: return null) to status["status"]?.toString()?.trim('"')
+    }
+
     suspend fun editList(
         idMal: Int?,
         isAnime: Boolean,
@@ -112,9 +133,9 @@ class MalClient(
         rewatch: Int? = null,
         start: FuzzyDate? = null,
         end: FuzzyDate? = null,
-    ) {
-        if (idMal == null) return
-        val token = getValidAccessToken() ?: return
+    ): Boolean {
+        if (idMal == null) return false
+        val token = getValidAccessToken() ?: return false
         val data = buildMap {
             put("status", convertStatus(isAnime, status))
             if (progress != null) {
@@ -134,24 +155,24 @@ class MalClient(
                 put("finish_date", end.toIsoString())
             }
         }
-        runCatching {
+        return runCatching {
             httpClient.put(
                 url = "$apiUrl/${if (isAnime) "anime" else "manga"}/$idMal/my_list_status",
                 headers = mapOf("Authorization" to "Bearer $token"),
                 data = data,
-            )
-        }
+            ).isSuccessful
+        }.getOrDefault(false)
     }
 
-    suspend fun deleteList(isAnime: Boolean, idMal: Int?) {
-        if (idMal == null) return
-        val token = getValidAccessToken() ?: return
-        runCatching {
+    suspend fun deleteList(isAnime: Boolean, idMal: Int?): Boolean {
+        if (idMal == null) return false
+        val token = getValidAccessToken() ?: return false
+        return runCatching {
             httpClient.delete(
                 url = "$apiUrl/${if (isAnime) "anime" else "manga"}/$idMal/my_list_status",
                 headers = mapOf("Authorization" to "Bearer $token"),
-            )
-        }
+            ).isSuccessful
+        }.getOrDefault(false)
     }
 
     private fun convertStatus(isAnime: Boolean, status: String): String = when (status) {

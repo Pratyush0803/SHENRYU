@@ -170,8 +170,8 @@ fun ShimmerBox(
 fun KenBurnsBanner(
     imageUrl: String?,
     enabled: Boolean,
-    animationSpeed: Float = 1f,
     modifier: Modifier = Modifier,
+    animationSpeed: Float = 1f,
 ) {
     val durationMs = (14000 / animationSpeed.coerceAtLeast(0.25f)).toInt()
     val transition = rememberInfiniteTransition(label = "kenBurns")
@@ -227,6 +227,7 @@ fun MediaCompactCard(
     title: String,
     coverUrl: String?,
     score: Int?,
+    modifier: Modifier = Modifier,
     userProgress: Int? = null,
     totalCount: Int? = null,
     progressText: String? = null,
@@ -235,7 +236,6 @@ fun MediaCompactCard(
     isAdult: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
     width: Dp = 108.dp,
 ) {
     Column(
@@ -273,7 +273,7 @@ fun MediaCompactCard(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    text = String.format("%.1f", score / 10f),
+                                    text = String.format(androidx.compose.ui.platform.LocalLocale.current.platformLocale, "%.1f", score / 10f),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.shenryuColors.parchmentCream,
                                 )
@@ -379,11 +379,11 @@ fun MediaLargeCard(
     bannerUrl: String?,
     score: Int?,
     extraInfo: String?,
+    modifier: Modifier = Modifier,
     totalCount: Int? = null,
     totalUnit: String = "Episodes",
     isOngoing: Boolean = false,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     Card(
         modifier = modifier
@@ -449,7 +449,7 @@ fun MediaLargeCard(
                                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     ) {
                                         Text(
-                                            text = String.format("%.1f", score / 10f),
+                                            text = String.format(androidx.compose.ui.platform.LocalLocale.current.platformLocale, "%.1f", score / 10f),
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = MaterialTheme.shenryuColors.parchmentCream,
                                         )
@@ -591,9 +591,9 @@ fun ShenryuTopSearchRow(
     hint: String,
     avatarUrl: String?,
     onSearchClick: () -> Unit,
+    modifier: Modifier = Modifier,
     onImageSearchClick: (() -> Unit)? = null,
     onAvatarClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
@@ -750,7 +750,7 @@ fun ShenryuTrendingPager(
                                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                                         ) {
                                             Text(
-                                                text = String.format("%.1f", media.meanScore / 10f),
+                                                text = String.format(androidx.compose.ui.platform.LocalLocale.current.platformLocale, "%.1f", media.meanScore / 10f),
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = MaterialTheme.shenryuColors.parchmentCream,
                                             )
@@ -833,7 +833,7 @@ fun ShenryuTrendingPager(
                                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                                             ) {
                                                 Text(
-                                                    text = String.format("%.1f", media.meanScore / 10f),
+                                                    text = String.format(androidx.compose.ui.platform.LocalLocale.current.platformLocale, "%.1f", media.meanScore / 10f),
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                     color = MaterialTheme.shenryuColors.parchmentCream,
                                                 )
@@ -1031,8 +1031,8 @@ fun ShenryuBottomBar(
 @Composable
 fun ErrorStateView(
     message: String,
-    onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -1065,8 +1065,8 @@ fun ErrorStateView(
 @Composable
 fun ExpandableText(
     text: String,
-    collapsedMaxLines: Int = 4,
     modifier: Modifier = Modifier,
+    collapsedMaxLines: Int = 4,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column(modifier = modifier) {
@@ -1215,8 +1215,8 @@ fun WebViewChallengeSheet(
 fun ExtensionLogo(
     icon: Any?,
     name: String,
-    size: Dp = 36.dp,
     modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
 ) {
     val shape = RoundedCornerShape((size.value * 0.25f).coerceAtLeast(4f).dp)
     when {
@@ -1278,10 +1278,10 @@ private fun ExtensionInitialBadge(
 @Composable
 fun ActiveSourcesRow(
     sourceNames: List<String>,
+    modifier: Modifier = Modifier,
     sourceIcons: List<Any?> = emptyList(),
     onSelectSource: (Int) -> Unit,
     onOpenExtensions: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),

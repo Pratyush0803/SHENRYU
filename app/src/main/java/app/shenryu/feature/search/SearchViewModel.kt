@@ -109,7 +109,7 @@ class SearchViewModel(
     suspend fun findMatchingMedia(title: String): Media? {
         val type = _uiState.value.type
         return runCatching {
-            mediaRepository.search(type = type, page = 1, perPage = 5, search = title)?.results?.firstOrNull()
+            mediaRepository.search(type = type, page = 1, perPage = 5, search = title)?.results?.let { app.shenryu.data.backup.BackupImporter.pickBestSearchMatch(title, it) }
         }.getOrNull()
     }
 
@@ -117,6 +117,8 @@ class SearchViewModel(
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     private var initialized = false
+    private var generation = 0
+    private var submitted: SearchUiState? = null
     private var searchJob: Job? = null
 
     fun initFromRoute(route: ShenryuRoute.Search) {
@@ -209,11 +211,13 @@ class SearchViewModel(
     }
 
     fun runSearch(immediate: Boolean = true) {
+        val request = ++generation
+        submitted = null
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             if (!immediate) delay(380L)
             val s = _uiState.value
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            _uiState.update { it.copy(isLoading = true, isLoadingMore = false, error = null) }
             val res = mediaRepository.search(
                 type = s.type,
                 page = 1,
@@ -229,6 +233,8 @@ class SearchViewModel(
                 seasonYear = s.seasonYear,
                 season = s.season,
             )
+            if (request != generation) return@launch
+            submitted = s
             _uiState.update {
                 it.copy(
                     results = res?.results.orEmpty(),
@@ -242,8 +248,10 @@ class SearchViewModel(
     }
 
     fun loadNextPage() {
-        val s = _uiState.value
-        if (s.isLoadingMore || !s.hasNextPage) return
+        val request = generation
+        val state = _uiState.value
+        if (state.isLoading || state.isLoadingMore || !state.hasNextPage) return
+        val s = submitted?.copy(page = state.page) ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
             val res = mediaRepository.search(
@@ -261,6 +269,7 @@ class SearchViewModel(
                 seasonYear = s.seasonYear,
                 season = s.season,
             )
+            if (request != generation) return@launch
             _uiState.update { cur ->
                 cur.copy(
                     results = (cur.results + res?.results.orEmpty()).distinctBy { it.id },

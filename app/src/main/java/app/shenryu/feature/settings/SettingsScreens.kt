@@ -1,5 +1,7 @@
 package app.shenryu.feature.settings
 
+import androidx.compose.runtime.mutableIntStateOf
+
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -155,11 +157,10 @@ import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 
 private enum class ThemeChoice(
-    val mode: Boolean?,
+    val mode: Boolean,
     val title: String,
     val badge: String,
     val primaryFill: Color,
-    val secondaryFill: Color,
     val accentColor: Color,
 ) {
     WASHI_LIGHT(
@@ -167,7 +168,6 @@ private enum class ThemeChoice(
         title = "Washi Light",
         badge = "Default",
         primaryFill = ParchmentCream,
-        secondaryFill = SumiInk,
         accentColor = AntiqueGold,
     ),
     SUMI_DARK(
@@ -175,23 +175,13 @@ private enum class ThemeChoice(
         title = "Sumi Dark",
         badge = "Obsidian",
         primaryFill = Color(0xFF14120E),
-        secondaryFill = ParchmentCream,
-        accentColor = DragonGold,
-    ),
-    FOLLOW_SYSTEM(
-        mode = null,
-        title = "System",
-        badge = "Auto",
-        primaryFill = ParchmentCream,
-        secondaryFill = Color(0xFF14120E),
         accentColor = DragonGold,
     ),
 }
 
 private fun themeModeLabel(mode: Boolean?): String = when (mode) {
-    false -> "Washi Light (Default)"
     true -> "Sumi Dark"
-    null -> "Follow System"
+    else -> "Washi Light (Default)"
 }
 
 private suspend fun applyThemeAndRestart(
@@ -233,8 +223,9 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val general by settingsStore.generalSettings.collectAsStateWithLifecycle(initialValue = AppGeneralSettings())
     val uiSettings by settingsStore.uiSettings.collectAsStateWithLifecycle(initialValue = UiSettings())
-    val discordUser by authRepository.discordUser.collectAsStateWithLifecycle()
     val isAnilistLoggedIn by authRepository.isAnilistLoggedIn.collectAsStateWithLifecycle(initialValue = false)
+    val networkManager: app.shenryu.core.network.NetworkManager = koinInject()
+    val malConnected by authRepository.isMalLoggedIn.collectAsStateWithLifecycle(initialValue = false)
     val pendingSyncCount by trackerSyncManager.pendingSyncCountFlow.collectAsStateWithLifecycle(initialValue = 0)
     val requestNotificationPermission = rememberNotificationPermissionRequester { granted ->
         if (!granted) {
@@ -242,12 +233,11 @@ fun SettingsScreen(
         }
     }
 
-    val isDark = uiSettings.darkMode ?: isSystemInDarkTheme()
+    val isDark = uiSettings.darkMode == true
     val extended = MaterialTheme.shenryuColors
-    val crestRes = if (isDark) R.drawable.ic_launcher_artwork_dark else R.drawable.ic_launcher_artwork
+    val crestRes = if (isDark) R.drawable.shenryu_crest_dark else R.drawable.shenryu_crest
 
     var showDnsDialog by remember { mutableStateOf(false) }
-    var showDiscordDialog by remember { mutableStateOf(false) }
     var showTitleLangDialog by remember { mutableStateOf(false) }
     var showIntervalDialog by remember { mutableStateOf(false) }
     var pendingThemeMode by remember { mutableStateOf<Boolean?>(null) }
@@ -266,8 +256,8 @@ fun SettingsScreen(
         pendingBackupRestoreAction = null
     }
     var isSyncingTrackers by remember { mutableStateOf(false) }
-    var trackerSyncProcessed by remember { mutableStateOf(0) }
-    var trackerSyncTotal by remember { mutableStateOf(0) }
+    var trackerSyncProcessed by remember { mutableIntStateOf(0) }
+    var trackerSyncTotal by remember { mutableIntStateOf(0) }
     var trackerSyncTitle by remember { mutableStateOf("") }
     var trackerSyncResult by remember { mutableStateOf<TrackerSyncResult?>(null) }
     var isCheckingReleases by remember { mutableStateOf(false) }
@@ -297,8 +287,9 @@ fun SettingsScreen(
     }
 
     fun requestThemeChange(mode: Boolean?) {
-        if (mode == uiSettings.darkMode) return
-        pendingThemeMode = mode
+        val normalized = mode == true
+        if (normalized == (uiSettings.darkMode == true)) return
+        pendingThemeMode = normalized
         showThemeWarning = true
     }
 
@@ -513,12 +504,6 @@ fun SettingsScreen(
                         onClick = { showDnsDialog = true },
                     )
                     SettingsDivider()
-                    SettingsNavRow(
-                        icon = Icons.Rounded.Person,
-                        title = "Discord Rich Presence",
-                        subtitle = discordUser?.username ?: "Not connected (tap to configure token)",
-                        onClick = { showDiscordDialog = true },
-                    )
                 }
             }
 
@@ -549,8 +534,8 @@ fun SettingsScreen(
                     SettingsDivider()
                     SettingsSwitchRow(
                         icon = Icons.Rounded.Sync,
-                        title = "Auto-sync restored/offline data on login",
-                        subtitle = "Upload pending backup or offline entries when AniList connects",
+                        title = "Retry queued edits on login",
+                        subtitle = "Retry pending edits for each connected account",
                         checked = general.autoSyncTrackersOnLogin,
                     ) { v ->
                         scope.launch { settingsStore.updateGeneralSettings { it.copy(autoSyncTrackersOnLogin = v) } }
@@ -563,15 +548,15 @@ fun SettingsScreen(
                     }
                     SettingsNavRow(
                         icon = Icons.Rounded.Sync,
-                        title = "Sync Library to AniList & MAL Now",
+                        title = "Retry queued tracker uploads",
                         subtitle = if (pendingSyncCount > 0) {
                             "$pendingSyncCount pending • $lastSyncText"
                         } else {
-                            "All caught up • $lastSyncText"
+                            "No queued uploads • $lastSyncText"
                         },
                         onClick = {
-                            if (!isAnilistLoggedIn) {
-                                Toast.makeText(context, "Connect AniList first to sync your library", Toast.LENGTH_SHORT).show()
+                            if (!isAnilistLoggedIn && !malConnected) {
+                                Toast.makeText(context, "Connect a tracker to sync your library", Toast.LENGTH_SHORT).show()
                                 authRepository.launchAnilistLogin(context)
                             } else if (!isSyncingTrackers) {
                                 isSyncingTrackers = true
@@ -581,7 +566,6 @@ fun SettingsScreen(
                                 trackerSyncResult = null
                                 scope.launch {
                                     trackerSyncResult = trackerSyncManager.syncToTrackers(
-                                        onlyPending = pendingSyncCount > 0,
                                         onProgress = { p, t, title ->
                                             trackerSyncProcessed = p
                                             trackerSyncTotal = t
@@ -695,8 +679,17 @@ fun SettingsScreen(
                         title = "Clear Image & HTTP Cache",
                         subtitle = "Free temporary image and API disk cache",
                         onClick = {
-                            context.cacheDir.deleteRecursively()
-                            Toast.makeText(context, "Cache cleared", Toast.LENGTH_SHORT).show()
+                            scope.launch {
+                                val cleared = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val loader = coil3.SingletonImageLoader.get(context)
+                                        loader.memoryCache?.clear()
+                                        loader.diskCache?.clear()
+                                        networkManager.okHttpClient.cache?.evictAll()
+                                    }.isSuccess
+                                }
+                                Toast.makeText(context, if (cleared) "Cache cleared" else "Cache cleanup failed", Toast.LENGTH_SHORT).show()
+                            }
                         },
                     )
                     SettingsDivider()
@@ -900,38 +893,6 @@ fun SettingsScreen(
         )
     }
 
-    if (showDiscordDialog) {
-        var tokenInput by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showDiscordDialog = false },
-            title = { Text("Discord Rich Presence") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Paste your Discord token to display watching/reading status. Leave empty to disconnect.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    OutlinedTextField(
-                        value = tokenInput,
-                        onValueChange = { tokenInput = it },
-                        label = { Text("Discord Token") },
-                        singleLine = true,
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    scope.launch {
-                        if (tokenInput.isBlank()) authRepository.logoutDiscord()
-                        else authRepository.saveDiscordToken(tokenInput.trim())
-                    }
-                    showDiscordDialog = false
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showDiscordDialog = false }) { Text("Cancel") } },
-        )
-    }
-
     updateInfo?.let { rel ->
         UpdateAvailableDialog(
             release = rel,
@@ -957,7 +918,7 @@ fun SettingsScreen(
         backupWorkerError != null
 
     if (showBackupDialog) {
-        var syncToTrackers by remember(decodedBackup) { mutableStateOf(true) }
+        var syncToTrackers by remember(decodedBackup) { mutableStateOf(false) }
         var importMappings by remember(decodedBackup) { mutableStateOf(true) }
         var importRepos by remember(decodedBackup) { mutableStateOf(true) }
         var onlyFavorites by remember(decodedBackup) { mutableStateOf(true) }
@@ -1074,7 +1035,7 @@ fun SettingsScreen(
                                 }
                             }
 
-                            BackupOptionRow("Sync progress to AniList / MAL", syncToTrackers) { syncToTrackers = it }
+                            BackupOptionRow("Sync verified tracker IDs to connected accounts", syncToTrackers) { syncToTrackers = it }
                             BackupOptionRow("Save local history & source mappings", importMappings) { importMappings = it }
                             BackupOptionRow("Import extension repositories", importRepos) { importRepos = it }
                             BackupOptionRow("Library items only (exclude non-library history)", onlyFavorites) { onlyFavorites = it }
@@ -1240,8 +1201,9 @@ fun UiSettingsScreen(
                     ThemeSelectorRow(
                         currentMode = ui.darkMode,
                         onSelectMode = { mode ->
-                            if (mode != ui.darkMode) {
-                                pendingThemeMode = mode
+                            val normalized = mode == true
+                            if (normalized != (ui.darkMode == true)) {
+                                pendingThemeMode = normalized
                                 showThemeWarning = true
                             }
                         },
@@ -1590,7 +1552,7 @@ fun FaqScreen(onBack: () -> Unit) {
         "How do I enable 18+ content?" to
             "Enable 18+ content in your AniList account settings on anilist.co, then refresh your profile in SHENRYU.",
         "How does MAL sync work?" to
-            "Once both AniList and MyAnimeList are connected in Profile / Settings, updating progress in SHENRYU syncs both lists automatically.",
+            "Progress syncs independently to each connected account. Only verified tracker IDs are uploaded from backups.",
         "How do I open EPUB/CBZ light novels from storage?" to
             "Tap any .epub, .fb2, .mobi, or .cbz file in your file manager and select SHENRYU.",
     )
@@ -1641,7 +1603,7 @@ private fun ThemeSelectorRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         ThemeChoice.entries.forEach { choice ->
-            val selected = currentMode == choice.mode
+            val selected = (currentMode == true) == choice.mode
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = if (selected) {
@@ -1665,22 +1627,7 @@ private fun ThemeSelectorRow(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Canvas(modifier = Modifier.size(30.dp)) {
-                            if (choice == ThemeChoice.FOLLOW_SYSTEM) {
-                                drawArc(
-                                    color = choice.primaryFill,
-                                    startAngle = 90f,
-                                    sweepAngle = 180f,
-                                    useCenter = true,
-                                )
-                                drawArc(
-                                    color = choice.secondaryFill,
-                                    startAngle = -90f,
-                                    sweepAngle = 180f,
-                                    useCenter = true,
-                                )
-                            } else {
-                                drawCircle(color = choice.primaryFill)
-                            }
+                            drawCircle(color = choice.primaryFill)
                             drawCircle(
                                 color = choice.accentColor,
                                 radius = size.minDimension * 0.16f,

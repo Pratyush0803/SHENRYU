@@ -3,7 +3,6 @@ package app.shenryu.data.repository
 import app.shenryu.core.model.Media
 import app.shenryu.core.storage.ItemProgressStore
 import app.shenryu.core.storage.SettingsStore
-import kotlin.math.roundToInt
 
 class ProgressSyncUseCase(
     private val mediaRepository: MediaRepository,
@@ -26,14 +25,15 @@ class ProgressSyncUseCase(
             items = listOf(itemLink to numberText),
             completed = true,
         )
-        val targetProgress = numberText.toFloatOrNull()?.roundToInt() ?: return false
-        if (targetProgress == media.userProgress) return false
+        val targetProgress = numberText.toFloatOrNull()?.takeIf { it.isFinite() && it > 0 && it % 1f == 0f }?.toInt() ?: return false
+        if (targetProgress <= (media.userProgress ?: 0) || media.userStatus == "COMPLETED") return false
 
         val status = if (media.userStatus == "REPEATING") "REPEATING" else "CURRENT"
         return mediaRepository.saveListEntry(
             media = media,
             progress = targetProgress,
             status = status,
+            automatic = true,
         )
     }
 }

@@ -67,6 +67,8 @@ data class BackupPreview(
 }
 
 data class BackupImportOptions(
+    val aniOwner: Int? = null,
+    val malOwner: Int? = null,
     val syncToTrackers: Boolean = true,
     val importSourceMappings: Boolean = true,
     val importRepos: Boolean = true,
@@ -123,7 +125,7 @@ class BackupImporter(
                 archive.animeStores.forEach { if (it.indexUrl.isNotBlank()) add(it.indexUrl.trim().trimEnd('/')) }
             }
             candidateUrls.forEach { url ->
-                if (url.startsWith("http") && url !in existingUrls) {
+                if (url.startsWith("https://") && url !in existingUrls) {
                     extensionRepoClient.addRepo(url)
                     reposAdded++
                 }
@@ -142,41 +144,9 @@ class BackupImporter(
         val mangaCategoryMap = importArchiveCategories(archive.categories)
         val animeCategoryMap = importArchiveCategories(archive.animeCategories)
 
-        val canSyncAnilist = options.syncToTrackers && authRepository.isAnilistLoggedIn.first()
+        val canSync = options.syncToTrackers && (authRepository.isAnilistLoggedIn.first() || authRepository.isMalLoggedIn.first())
         val existingLocal = cacheStore.load<List<ImportedLibraryEntry>>(IMPORTED_LIBRARY_KEY).orEmpty()
         val localMap = existingLocal.associateBy { "${it.mediaType}:${it.sourceId}:${it.url}" }.toMutableMap()
-
-        if (options.onlyFavorites) {
-            val staleKeys = localMap.entries
-                .filter { !it.value.favorite }
-                .map { it.key }
-            staleKeys.forEach { key ->
-                localMap.remove(key)?.let { stale ->
-                    val staleId = stale.mediaId ?: -((stale.url.hashCode().absoluteValue).coerceAtLeast(1))
-                    val isAnime = stale.mediaType.equals("ANIME", ignoreCase = true)
-                    val roomEntry = localLibraryStore.getEntry(isAnime, staleId)
-                    if (roomEntry != null && !roomEntry.isFav) {
-                        localLibraryStore.removeEntry(isAnime, staleId)
-                    }
-                }
-            }
-            for (nonFav in archive.manga.filter { !it.favorite }) {
-                localMap.remove("MANGA:${nonFav.source}:${nonFav.url}")
-                val fallbackId = -((nonFav.url.hashCode().absoluteValue).coerceAtLeast(1))
-                val roomEntry = localLibraryStore.getEntry(false, fallbackId)
-                if (roomEntry != null && !roomEntry.isFav) {
-                    localLibraryStore.removeEntry(false, fallbackId)
-                }
-            }
-            for (nonFav in archive.anime.filter { !it.favorite }) {
-                localMap.remove("ANIME:${nonFav.source}:${nonFav.url}")
-                val fallbackId = -((nonFav.url.hashCode().absoluteValue).coerceAtLeast(1))
-                val roomEntry = localLibraryStore.getEntry(true, fallbackId)
-                if (roomEntry != null && !roomEntry.isFav) {
-                    localLibraryStore.removeEntry(true, fallbackId)
-                }
-            }
-        }
 
         var processed = 0
         var syncedToTrackers = 0
@@ -203,6 +173,7 @@ class BackupImporter(
                 tracking = entry.tracking,
             )
 
+            reconcileImportedId(localMap["MANGA:${entry.source}:${entry.url}"], media, entry.url)
             localMap["MANGA:${entry.source}:${entry.url}"] = ImportedLibraryEntry(
                 mediaType = "MANGA",
                 title = entry.title,
@@ -281,42 +252,21 @@ class BackupImporter(
                     progress = progress,
                     isFav = entry.favorite,
                     categoryIds = resolvedCats.customCategoryIds.ifEmpty { null },
-                    pendingTrackerSync = true,
+                    pendingTrackerSync = false,
+                    merge = true,
                 )
                 skippedOrFailed++
                 continue
             }
 
-            if (canSyncAnilist && shouldAdvanceTracker(media, progress)) {
-                val synced = runCatching {
-                    mediaRepository.syncRemoteEntry(
-                        media = media,
-                        progress = progress,
-                        status = status,
-                    )
-                }.getOrDefault(false)
-                localLibraryStore.addOrUpdateEntry(
-                    media = media,
-                    status = status,
-                    progress = progress,
-                    isFav = entry.favorite,
-                    categoryIds = resolvedCats.customCategoryIds.ifEmpty { null },
-                    pendingTrackerSync = !synced,
-                )
-                if (synced) syncedToTrackers++ else matchedLocally++
-                delay(TRACKER_RATE_LIMIT_MS)
-            } else {
-                val alreadyUpToDateRemotely = canSyncAnilist && !shouldAdvanceTracker(media, progress)
-                localLibraryStore.addOrUpdateEntry(
-                    media = media,
-                    status = status,
-                    progress = maxOf(progress, media.userProgress ?: 0),
-                    isFav = entry.favorite,
-                    categoryIds = resolvedCats.customCategoryIds.ifEmpty { null },
-                    pendingTrackerSync = !alreadyUpToDateRemotely,
-                )
-                matchedLocally++
-            }
+            val synced = mediaRepository.restoreEntry(
+                media, progress, status, entry.favorite, resolvedCats.customCategoryIds, canSync && entry.tracking.any { track ->
+                    (track.syncId == SYNC_ANILIST && track.resolvedMediaId == media.id.toLong()) ||
+                        (track.syncId == SYNC_MAL && track.resolvedMediaId == media.idMal?.toLong())
+                }, options.aniOwner, options.malOwner,
+            )
+            if (synced) syncedToTrackers++ else matchedLocally++
+            if (canSync) delay(TRACKER_RATE_LIMIT_MS)
         }
 
         for (entry in animeEntries) {
@@ -339,6 +289,7 @@ class BackupImporter(
                 tracking = entry.tracking,
             )
 
+            reconcileImportedId(localMap["ANIME:${entry.source}:${entry.url}"], media, entry.url)
             localMap["ANIME:${entry.source}:${entry.url}"] = ImportedLibraryEntry(
                 mediaType = "ANIME",
                 title = entry.title,
@@ -417,45 +368,24 @@ class BackupImporter(
                     progress = progress,
                     isFav = entry.favorite,
                     categoryIds = resolvedCats.customCategoryIds.ifEmpty { null },
-                    pendingTrackerSync = true,
+                    pendingTrackerSync = false,
+                    merge = true,
                 )
                 skippedOrFailed++
                 continue
             }
 
-            if (canSyncAnilist && shouldAdvanceTracker(media, progress)) {
-                val synced = runCatching {
-                    mediaRepository.syncRemoteEntry(
-                        media = media,
-                        progress = progress,
-                        status = status,
-                    )
-                }.getOrDefault(false)
-                localLibraryStore.addOrUpdateEntry(
-                    media = media,
-                    status = status,
-                    progress = progress,
-                    isFav = entry.favorite,
-                    categoryIds = resolvedCats.customCategoryIds.ifEmpty { null },
-                    pendingTrackerSync = !synced,
-                )
-                if (synced) syncedToTrackers++ else matchedLocally++
-                delay(TRACKER_RATE_LIMIT_MS)
-            } else {
-                val alreadyUpToDateRemotely = canSyncAnilist && !shouldAdvanceTracker(media, progress)
-                localLibraryStore.addOrUpdateEntry(
-                    media = media,
-                    status = status,
-                    progress = maxOf(progress, media.userProgress ?: 0),
-                    isFav = entry.favorite,
-                    categoryIds = resolvedCats.customCategoryIds.ifEmpty { null },
-                    pendingTrackerSync = !alreadyUpToDateRemotely,
-                )
-                matchedLocally++
-            }
+            val synced = mediaRepository.restoreEntry(
+                media, progress, status, entry.favorite, resolvedCats.customCategoryIds, canSync && entry.tracking.any { track ->
+                    (track.syncId == SYNC_ANILIST && track.resolvedMediaId == media.id.toLong()) ||
+                        (track.syncId == SYNC_MAL && track.resolvedMediaId == media.idMal?.toLong())
+                }, options.aniOwner, options.malOwner,
+            )
+            if (synced) syncedToTrackers++ else matchedLocally++
+            if (canSync) delay(TRACKER_RATE_LIMIT_MS)
         }
 
-        cacheStore.save(IMPORTED_LIBRARY_KEY, localMap.values.toList())
+        cacheStore.save(IMPORTED_LIBRARY_KEY, localMap.values.toList()).getOrThrow()
         mediaRepository.notifyRefresh()
 
         BackupImportResult(
@@ -465,6 +395,25 @@ class BackupImporter(
             skippedOrFailed = skippedOrFailed,
             totalProcessed = total,
         )
+    }
+
+    private suspend fun reconcileImportedId(previous: ImportedLibraryEntry?, media: Media?, url: String) {
+        if (previous == null || previous.mediaId != null || media == null || media.id <= 0) return
+        val oldId = -url.hashCode().absoluteValue.coerceAtLeast(1)
+        val old = localLibraryStore.getEntry(media.isAnime, oldId) ?: return
+        if (old.media.mainName() != previous.title) return
+        itemProgressStore.copyHistory(media.isAnime, oldId, media.id)
+        localLibraryStore.transaction {
+            val latest = localLibraryStore.getEntry(media.isAnime, oldId) ?: return@transaction
+            val existing = localLibraryStore.getEntry(media.isAnime, media.id)
+            localLibraryStore.addOrUpdateEntry(
+                media, status = latest.status, progress = latest.progress,
+                score = existing?.score ?: latest.score, repeat = maxOf(existing?.repeat ?: 0, latest.repeat),
+                notes = existing?.notes ?: latest.notes, isFav = latest.isFav,
+                categoryIds = latest.categoryIds, merge = true,
+            )
+            localLibraryStore.removeEntry(media.isAnime, oldId)
+        }
     }
 
     private suspend fun importArchiveCategories(
@@ -498,17 +447,17 @@ class BackupImporter(
         if (anilistTrack != null) {
             runCatching {
                 mediaRepository.getMedia(anilistTrack.resolvedMediaId.toInt(), isMal = false)
-            }.getOrNull()?.let { return it }
+            }.getOrNull()?.takeIf { it.isAnime == (type == "ANIME") }?.let { return it }
         }
 
         val malTrack = tracking.firstOrNull { it.syncId == SYNC_MAL && it.resolvedMediaId > 0L }
         if (malTrack != null) {
             runCatching {
                 mediaRepository.getMedia(malTrack.resolvedMediaId.toInt(), isMal = true)
-            }.getOrNull()?.let { return it }
+            }.getOrNull()?.takeIf { it.isAnime == (type == "ANIME") }?.let { return it }
         }
 
-        if (title.isBlank()) return null
+        if (anilistTrack != null || malTrack != null || title.isBlank()) return null
         val searchResults = runCatching {
             mediaRepository.search(type = type, page = 1, perPage = 10, search = title)
         }.getOrNull()?.results.orEmpty()
@@ -524,16 +473,18 @@ class BackupImporter(
 
         internal fun computeMangaProgress(entry: BackupMangaEntry): Int {
             val readChapters = entry.chapters.filter { it.read }
-            val maxNumbered = readChapters.maxOfOrNull { it.chapterNumber.toInt() } ?: 0
-            val chapterMax = if (maxNumbered > 0) maxNumbered else readChapters.size
+            val chapterMax = readChapters.map { it.chapterNumber }
+                .filter { it > 0 && it % 1f == 0f }.maxOfOrNull { it.toInt() }
+                ?: readChapters.count { it.chapterNumber <= 0 }
             val trackerMax = entry.tracking.maxOfOrNull { it.lastProgress.toInt() } ?: 0
             return maxOf(chapterMax, trackerMax, 0)
         }
 
         internal fun computeAnimeProgress(entry: BackupAnimeEntry): Int {
             val seenEpisodes = entry.episodes.filter { it.seen }
-            val maxNumbered = seenEpisodes.maxOfOrNull { it.episodeNumber.toInt() } ?: 0
-            val episodeMax = if (maxNumbered > 0) maxNumbered else seenEpisodes.size
+            val episodeMax = seenEpisodes.map { it.episodeNumber }
+                .filter { it > 0 && it % 1f == 0f }.maxOfOrNull { it.toInt() }
+                ?: seenEpisodes.count { it.episodeNumber <= 0 }
             val trackerMax = entry.tracking.maxOfOrNull { it.lastProgress.toInt() } ?: 0
             return maxOf(episodeMax, trackerMax, 0)
         }
@@ -659,7 +610,8 @@ class BackupImporter(
         internal fun pickBestSearchMatch(queryTitle: String, candidates: List<Media>): Media? {
             if (candidates.isEmpty()) return null
             val normalizedQuery = normalizeTitle(queryTitle)
-            return candidates.firstOrNull { media ->
+            if (normalizedQuery.isEmpty()) return null
+            return candidates.singleOrNull { media ->
                 val names = listOfNotNull(
                     media.userPreferredName,
                     media.name,
@@ -667,10 +619,10 @@ class BackupImporter(
                     media.nameMal,
                 ) + media.synonyms
                 names.any { normalizeTitle(it) == normalizedQuery }
-            } ?: candidates.firstOrNull()
+            }
         }
 
         private fun normalizeTitle(raw: String): String =
-            raw.lowercase().replace(Regex("[^a-z0-9]"), "")
+            raw.lowercase().filter { it.isLetterOrDigit() }
     }
 }

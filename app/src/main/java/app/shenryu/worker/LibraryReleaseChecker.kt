@@ -115,7 +115,7 @@ class LibraryReleaseChecker(
                 checked++
                 val baseline = effectiveBaseline(entry.lastNotifiedNumber, entry.progress)
                 val selected = runCatching { mediaRepository.loadSelected(media) }.getOrNull()
-                val sourceIdx = selected?.source ?: if (media.isAnime) general.defaultAnimeSource else general.defaultMangaSource
+                val sourceIdx = selected?.let { sourceRegistry.resolveIndex(media, it) } ?: if (media.isAnime) general.defaultAnimeSource else general.defaultMangaSource
                 val displayName = media.displayTitle(titleLanguage).ifBlank { media.mainName() }
 
                 var latestNum: Float? = null
@@ -161,15 +161,14 @@ class LibraryReleaseChecker(
                 }
 
                 if (latestNum != null && releaseBody != null) {
-                    localLibraryStore.updateLastNotified(media.isAnime, media.id, latestNum)
-                    if (canNotify) {
-                        postReleaseNotification(
+                    if (canNotify && postReleaseNotification(
                             nm = nm,
                             mediaId = media.id,
                             isAnime = media.isAnime,
                             title = displayName,
                             body = releaseBody,
-                        )
+                        )) {
+                        localLibraryStore.updateLastNotified(media.isAnime, media.id, latestNum)
                         posted++
                     }
                 } else if (entry.lastNotifiedNumber <= 0f && baseline > 0f) {
@@ -192,7 +191,7 @@ class LibraryReleaseChecker(
         isAnime: Boolean,
         title: String,
         body: String,
-    ) {
+    ): Boolean {
         val intent = Intent(context, MainActivity::class.java)
             .putExtra("mediaId", mediaId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -211,7 +210,10 @@ class LibraryReleaseChecker(
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
-        runCatching { nm.notify(notifId, notification) }
+        if (!nm.areNotificationsEnabled()) return false
+        if (android.os.Build.VERSION.SDK_INT >= 26 &&
+            nm.getNotificationChannel(ShenryuApp.CHANNEL_SUBSCRIPTIONS)?.importance == 0) return false
+        return runCatching { nm.notify(notifId, notification) }.isSuccess
     }
 
     @SuppressLint("MissingPermission")

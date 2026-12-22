@@ -1,5 +1,7 @@
 package app.shenryu.parsers.anime.extractors
 
+import androidx.core.net.toUri
+
 import android.net.Uri
 import android.util.Base64
 import app.shenryu.core.model.FileUrl
@@ -47,7 +49,7 @@ class GogoCDN(httpClient: HttpClient, override val server: VideoServer) : VideoE
         val encryptedId = cryptoHandler(id, keys.key, keys.iv, encrypt = true)
             ?: return VideoContainer(server.name)
 
-        val host = Uri.parse(url).host ?: return VideoContainer(server.name)
+        val host = url.toUri().host ?: return VideoContainer(server.name)
         val encryptedUrl = "https://$host/encrypt-ajax.php?id=$encryptedId$end&alias=$id"
         val resText = httpClient.get(
             url = encryptedUrl,

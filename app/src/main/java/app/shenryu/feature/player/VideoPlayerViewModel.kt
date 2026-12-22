@@ -1,5 +1,9 @@
 package app.shenryu.feature.player
 
+import kotlinx.coroutines.isActive
+
+import app.shenryu.core.storage.ItemProgressStore
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.shenryu.core.model.Episode
@@ -10,7 +14,6 @@ import app.shenryu.core.model.VideoContainer
 import app.shenryu.core.storage.PlayerSettings
 import app.shenryu.core.storage.SettingsStore
 import app.shenryu.core.storage.ShowCacheStore
-import app.shenryu.data.discord.DiscordRpcClient
 import app.shenryu.data.metadata.AniSkipApi
 import app.shenryu.data.repository.MediaRepository
 import app.shenryu.data.repository.ProgressSyncUseCase
@@ -32,7 +35,7 @@ data class VideoPlayerUiState(
     val currentVideoIndex: Int = 0,
     val currentSubtitleIndex: Int = -1,
     val aniSkipStamps: List<AniSkipApi.Stamp> = emptyList(),
-    val savedPositionMs: Long = 0L,
+    val savedPositionMs: Long = -1L,
     val isLoadingStreams: Boolean = false,
     val askProgressUpdate: Boolean = false,
     val progressUpdatedForCurrentEp: Boolean = false,
@@ -45,11 +48,11 @@ data class VideoPlayerUiState(
 }
 
 class VideoPlayerViewModel(
+    private val positions: ItemProgressStore,
     private val settingsStore: SettingsStore,
     private val cacheStore: ShowCacheStore,
     private val mediaRepository: MediaRepository,
     private val progressSyncUseCase: ProgressSyncUseCase,
-    private val discordRpcClient: DiscordRpcClient,
     private val sourceRegistry: SourceRegistry,
 ) : ViewModel() {
 
@@ -59,13 +62,16 @@ class VideoPlayerViewModel(
     private val _uiState = MutableStateFlow(VideoPlayerUiState())
     val uiState: StateFlow<VideoPlayerUiState> = _uiState.asStateFlow()
 
-    fun initFromHandoff() {
-        val media = MediaSessionHandoff.activeAnimeMedia ?: return
-        val episodes = MediaSessionHandoff.activeEpisodes
-        val epIdx = MediaSessionHandoff.activeEpisodeIndex.coerceIn(0, (episodes.size - 1).coerceAtLeast(0))
-        val servers = MediaSessionHandoff.activeContainers
-        val srvIdx = MediaSessionHandoff.activeContainerIndex.coerceIn(0, (servers.size - 1).coerceAtLeast(0))
-        val vidIdx = MediaSessionHandoff.activeVideoIndex
+    private var switchJob: kotlinx.coroutines.Job? = null
+
+    fun initFromHandoff(session: app.shenryu.feature.player.PlaybackSession) {
+        switchJob?.cancel()
+        val media = session.media
+        val episodes = session.episodes
+        val epIdx = session.episodeIndex.coerceIn(0, (episodes.size - 1).coerceAtLeast(0))
+        val servers = session.containers
+        val srvIdx = session.containerIndex.coerceIn(0, (servers.size - 1).coerceAtLeast(0))
+        val vidIdx = session.videoIndex
         val subs = servers.getOrNull(srvIdx)?.subtitles.orEmpty()
         val engIdx = pickDefaultSubtitleIndex(subs)
 
@@ -79,7 +85,6 @@ class VideoPlayerViewModel(
             currentSubtitleIndex = engIdx,
         )
         loadEpisodeMetadataAndPosition()
-        updateDiscordPresence()
     }
 
     private fun loadEpisodeMetadataAndPosition() {
@@ -87,8 +92,10 @@ class VideoPlayerViewModel(
         val media = state.media ?: return
         val ep = state.currentEpisode ?: return
         viewModelScope.launch {
-            val saved = cacheStore.load<Long>("pos_${media.id}_${ep.number}") ?: 0L
-            _uiState.update { it.copy(savedPositionMs = saved) }
+            val record = positions.getRecord(true, media.id)
+            val seconds = ItemProgressStore.getResumePosition(record, ep.link, ep.number)
+            val saved = if (seconds > 0) seconds * 1000L else cacheStore.load<Long>("pos_${media.id}_${ep.number}") ?: 0L
+            _uiState.update { if (it.currentEpisode == ep && it.media?.id == media.id) it.copy(savedPositionMs = saved) else it }
         }
     }
 
@@ -116,7 +123,9 @@ class VideoPlayerViewModel(
         viewModelScope.launch {
             if (settingsStore.getUiSettings().incognitoMode) return@launch
             if (settingsStore.getPlayerSettings().alwaysContinue) {
-                cacheStore.save("pos_${media.id}_${ep.number}", positionMs)
+                if (positions.saveResume(true, media.id, ep.link, ep.number, positionMs / 1000)) {
+                    cacheStore.remove("pos_${media.id}_${ep.number}")
+                }
             }
         }
     }
@@ -177,9 +186,10 @@ class VideoPlayerViewModel(
         val media = state.media ?: return
         val targetIndex = state.currentEpisodeIndex + delta
         val targetEp = state.episodes.getOrNull(targetIndex) ?: return
-        val selectedSource = media.selected?.source ?: 0
+        val selectedSource = media.selected?.let { sourceRegistry.resolveIndex(media, it) } ?: 0
 
-        viewModelScope.launch {
+        switchJob?.cancel()
+        switchJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     currentEpisodeIndex = targetIndex,
@@ -187,7 +197,7 @@ class VideoPlayerViewModel(
                     aniSkipStamps = emptyList(),
                     progressUpdatedForCurrentEp = false,
                     askProgressUpdate = false,
-                    savedPositionMs = 0L,
+                    savedPositionMs = -1L,
                 )
             }
             val collected = mutableListOf<VideoContainer>()
@@ -195,6 +205,7 @@ class VideoPlayerViewModel(
             parser.loadByVideoServers(targetEp.link, targetEp.extra) { container ->
                 if (container.videos.isNotEmpty()) collected.add(container)
             }
+            if (!isActive || _uiState.value.currentEpisode != targetEp) return@launch
             val subs = collected.firstOrNull()?.subtitles.orEmpty()
             val engIdx = pickDefaultSubtitleIndex(subs)
             _uiState.update {
@@ -207,27 +218,7 @@ class VideoPlayerViewModel(
                 )
             }
             loadEpisodeMetadataAndPosition()
-            updateDiscordPresence()
         }
-    }
-
-    private fun updateDiscordPresence() {
-        val media = _uiState.value.media ?: return
-        val ep = _uiState.value.currentEpisode ?: return
-        discordRpcClient.updatePresence(
-            activityName = media.userPreferredName,
-            details = "Episode ${ep.number}${ep.title?.let { " — $it" } ?: ""}",
-            state = "Watching on SHENRYU",
-            type = 3,
-            largeImageUrl = media.cover,
-            largeText = media.userPreferredName,
-            startTimestamp = System.currentTimeMillis(),
-        )
-    }
-
-    override fun onCleared() {
-        discordRpcClient.close()
-        super.onCleared()
     }
 
     private fun pickDefaultSubtitleIndex(subs: List<Subtitle>): Int {

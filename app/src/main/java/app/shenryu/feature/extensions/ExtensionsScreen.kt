@@ -1,5 +1,7 @@
 package app.shenryu.feature.extensions
 
+import androidx.core.net.toUri
+
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -498,7 +500,7 @@ fun ExtensionsScreen(
                                             )
                                         }
                                         IconButton(onClick = {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, apkUrl.toUri()))
                                         }) {
                                             Icon(Icons.Rounded.Download, contentDescription = "Download Extension APK")
                                         }

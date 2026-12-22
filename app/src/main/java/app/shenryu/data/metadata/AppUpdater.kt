@@ -1,5 +1,9 @@
 package app.shenryu.data.metadata
 
+import androidx.core.content.edit
+
+import androidx.core.net.toUri
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -106,9 +110,9 @@ class AppUpdater(
         release: UpdateRelease,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): InstallOutcome = withContext(Dispatchers.IO) {
-        updatePrefs.edit()
-            .putString(pendingNotesKey(release.version), release.notes)
-            .apply()
+        updatePrefs.edit {
+            putString(pendingNotesKey(release.version), release.notes)
+        }
 
         val apkUrl = release.apkDownloadUrl
         if (apkUrl.isNullOrBlank()) {
@@ -147,7 +151,7 @@ class AppUpdater(
             withContext(Dispatchers.Main) {
                 val permIntent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}"),
+                    "package:${context.packageName}".toUri(),
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 activityContext.startActivity(permIntent)
             }
@@ -216,16 +220,16 @@ class AppUpdater(
     }
 
     fun markChangelogSeen(versionCode: Int, versionName: String) {
-        updatePrefs.edit()
-            .putInt(KEY_LAST_CODE, versionCode)
-            .putString(KEY_LAST_NAME, versionName)
-            .remove(pendingNotesKey(versionName))
-            .apply()
+        updatePrefs.edit {
+            putInt(KEY_LAST_CODE, versionCode)
+            putString(KEY_LAST_NAME, versionName)
+            remove(pendingNotesKey(versionName))
+        }
     }
 
     fun openReleaseInBrowser(context: Context, release: UpdateRelease) {
         context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(Intent.ACTION_VIEW, release.htmlUrl.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
 
@@ -311,6 +315,7 @@ class AppUpdater(
         ): GithubAsset? {
             val apks = assets.filter {
                 it.name.endsWith(".apk", ignoreCase = true) &&
+                    it.name.endsWith("-release.apk", true) && !it.name.contains("debug", true) &&
                     !it.name.contains("androidTest", ignoreCase = true)
             }
             if (apks.isEmpty()) return null
@@ -322,9 +327,7 @@ class AppUpdater(
 
             return apks.firstOrNull { asset ->
                 asset.name.contains("universal", ignoreCase = true)
-            } ?: apks.firstOrNull { asset ->
-                asset.name.contains("release", ignoreCase = true)
-            } ?: apks.first()
+            }
         }
 
         private const val DEFAULT_CHANGELOG =

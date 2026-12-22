@@ -32,3 +32,6 @@ app/src/main/ic_launcher-playstore.png
 app/src/main/res/drawable-nodpi/ic_launcher_artwork*.png
 app/src/main/res/drawable-nodpi/ic_splash_*.png
 app/src/main/res/mipmap-*/ic_launcher*.png
+
+/app/private-branding/
+/app/src/main/res/drawable-nodpi/shenryu_crest*.png

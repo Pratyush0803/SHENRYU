@@ -1,5 +1,7 @@
 package app.shenryu.feature.novel
 
+import androidx.core.graphics.toColorInt
+
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -156,39 +158,39 @@ private fun NovelReaderScreen(
         listOf(
             ReaderTheme(
                 name = "SHENRYU Washi",
-                lightFg = Color.parseColor("#231F17"),
-                lightBg = Color.parseColor("#FBF2E6"),
-                lightLink = Color.parseColor("#845D27"),
-                darkFg = Color.parseColor("#FBF2E6"),
-                darkBg = Color.parseColor("#14120E"),
-                darkLink = Color.parseColor("#DAA85C"),
+                lightFg = "#231F17".toColorInt(),
+                lightBg = "#FBF2E6".toColorInt(),
+                lightLink = "#845D27".toColorInt(),
+                darkFg = "#FBF2E6".toColorInt(),
+                darkBg = "#14120E".toColorInt(),
+                darkLink = "#DAA85C".toColorInt(),
             ),
             ReaderTheme(
                 name = "Forest",
                 lightFg = Color.BLACK,
-                lightBg = Color.parseColor("#E7F6E7"),
-                lightLink = Color.parseColor("#008000"),
+                lightBg = "#E7F6E7".toColorInt(),
+                lightLink = "#008000".toColorInt(),
                 darkFg = Color.WHITE,
-                darkBg = Color.parseColor("#084D08"),
-                darkLink = Color.parseColor("#00B200"),
+                darkBg = "#084D08".toColorInt(),
+                darkLink = "#00B200".toColorInt(),
             ),
             ReaderTheme(
                 name = "Ocean",
                 lightFg = Color.BLACK,
-                lightBg = Color.parseColor("#E4F0F9"),
-                lightLink = Color.parseColor("#007BFF"),
+                lightBg = "#E4F0F9".toColorInt(),
+                lightLink = "#007BFF".toColorInt(),
                 darkFg = Color.WHITE,
-                darkBg = Color.parseColor("#0A2E3E"),
-                darkLink = Color.parseColor("#00A5E4"),
+                darkBg = "#0A2E3E".toColorInt(),
+                darkLink = "#00A5E4".toColorInt(),
             ),
             ReaderTheme(
                 name = "Sunset",
                 lightFg = Color.BLACK,
-                lightBg = Color.parseColor("#FDEDE6"),
-                lightLink = Color.parseColor("#FF5733"),
+                lightBg = "#FDEDE6".toColorInt(),
+                lightLink = "#FF5733".toColorInt(),
                 darkFg = Color.WHITE,
-                darkBg = Color.parseColor("#441517"),
-                darkLink = Color.parseColor("#FF6B47"),
+                darkBg = "#441517".toColorInt(),
+                darkLink = "#FF6B47".toColorInt(),
             ),
         )
     }
@@ -254,7 +256,9 @@ private fun NovelReaderScreen(
 
                         override fun onProgressChanged(info: RelocationInfo) {
                             fraction = info.fraction.toFloat().coerceIn(0f, 1f)
-                            scope.launch { cacheStore.save("${sanitizedId}_cfi", info.cfi) }
+                            scope.launch {
+                                if (!settingsStore.getUiSettings().incognitoMode) cacheStore.save("${sanitizedId}_cfi", info.cfi)
+                            }
                         }
 
                         override fun onImageSelected(base64String: String) {}

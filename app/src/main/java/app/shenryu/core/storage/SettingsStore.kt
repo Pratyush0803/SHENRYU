@@ -28,18 +28,11 @@ class SettingsStore(
         context.getSharedPreferences("shenryu_theme_cache", Context.MODE_PRIVATE)
     }
 
-    fun getCachedDarkMode(): Boolean? = when (themeCachePrefs.getString("dark_mode", "light")) {
-        "dark" -> true
-        "system" -> null
-        else -> false
-    }
+    fun getCachedDarkMode(): Boolean =
+        themeCachePrefs.getString("dark_mode", "light") == "dark"
 
     private fun cacheDarkMode(mode: Boolean?) {
-        val raw = when (mode) {
-            true -> "dark"
-            false -> "light"
-            null -> "system"
-        }
+        val raw = if (mode == true) "dark" else "light"
         themeCachePrefs.edit().putString("dark_mode", raw).apply()
     }
 

@@ -1,5 +1,7 @@
 package app.shenryu.feature.sources
 
+import androidx.compose.runtime.mutableIntStateOf
+
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
@@ -596,7 +598,7 @@ private fun SourceFilterRow(
             }
         }
         is SourceFilterItem.TriState -> {
-            var stateInt by remember(item) { mutableStateOf(item.state) }
+            var stateInt by remember(item) { mutableIntStateOf(item.state) }
             val toggle = when (stateInt) {
                 1 -> ToggleableState.On
                 2 -> ToggleableState.Indeterminate
@@ -639,7 +641,7 @@ private fun SourceFilterRow(
         }
         is SourceFilterItem.Select -> {
             var expanded by remember { mutableStateOf(false) }
-            var selectedIdx by remember(item) { mutableStateOf(item.state) }
+            var selectedIdx by remember(item) { mutableIntStateOf(item.state) }
             Box(modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = { expanded = true },
@@ -663,7 +665,7 @@ private fun SourceFilterRow(
             }
         }
         is SourceFilterItem.Sort -> {
-            var selIdx by remember(item) { mutableStateOf(item.selectedIndex ?: 0) }
+            var selIdx by remember(item) { mutableIntStateOf(item.selectedIndex ?: 0) }
             var asc by remember(item) { mutableStateOf(item.ascending) }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(item.name, style = MaterialTheme.typography.labelLarge)

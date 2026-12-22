@@ -1,5 +1,9 @@
 package app.shenryu.core.storage
 
+import androidx.core.content.edit
+
+import androidx.room.withTransaction
+
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -98,7 +102,12 @@ class LocalLibraryStore(
     private val json: Json = NetworkDefaults.json,
     private val legacyStateLoader: (suspend () -> LocalLibraryState?)? = null,
 ) {
-    private val dao: LibraryDao = database.libraryDao()
+    internal suspend fun <T> transaction(block: suspend LibraryDao.() -> T): T {
+        ensureMigrated()
+        return database.withTransaction { dao.block() }
+    }
+
+    internal val dao: LibraryDao = database.libraryDao()
     private val migrationMutex = Mutex()
 
     @Volatile
@@ -171,49 +180,58 @@ class LocalLibraryStore(
         categoryIds: Set<String>? = null,
         pendingTrackerSync: Boolean? = null,
         lastNotifiedNumber: Float? = null,
+        merge: Boolean = false,
     ): LocalLibraryEntry {
         ensureMigrated()
-        val key = LocalLibraryState.mediaKey(media.isAnime, media.id)
-        val prev = dao.getEntryWithCategories(key)?.toDomainEntry()
-        val resolvedStatus = status ?: prev?.status ?: media.userStatus ?: LocalLibraryState.KEY_CURRENT
-        val resolvedProgress = progress ?: prev?.progress ?: media.userProgress ?: 0
-        val resolvedScore = score ?: prev?.score ?: media.userScore
-        val resolvedRepeat = repeat ?: prev?.repeat ?: media.userRepeat
-        val resolvedNotes = notes ?: prev?.notes ?: media.notes
-        val resolvedFav = isFav ?: prev?.isFav ?: media.isFav
-        val resolvedCats = categoryIds ?: prev?.categoryIds ?: emptySet()
-        val resolvedPending = pendingTrackerSync ?: prev?.pendingTrackerSync ?: false
-        val defaultBaseline = maxOf(
-            resolvedProgress.toFloat(),
-            (media.anime?.nextAiringEpisode?.minus(1) ?: 0).coerceAtLeast(0).toFloat(),
-        )
-        val resolvedNotified = lastNotifiedNumber ?: prev?.lastNotifiedNumber ?: defaultBaseline
-        val updatedMedia = media.copy(
-            userStatus = resolvedStatus,
-            userProgress = resolvedProgress,
-            userScore = resolvedScore,
-            userRepeat = resolvedRepeat,
-            notes = resolvedNotes,
-            isFav = resolvedFav,
-        )
-        val saved = LocalLibraryEntry(
-            media = updatedMedia,
-            status = resolvedStatus,
-            progress = resolvedProgress,
-            score = resolvedScore,
-            repeat = resolvedRepeat,
-            notes = resolvedNotes,
-            isFav = resolvedFav,
-            categoryIds = resolvedCats,
-            updatedAtMs = System.currentTimeMillis(),
-            pendingTrackerSync = resolvedPending,
-            lastNotifiedNumber = resolvedNotified,
-        )
-        dao.saveEntryAndCategories(
-            entry = saved.toEntity(key),
-            categoryIds = if (categoryIds != null) resolvedCats else null,
-        )
-        return saved
+        return database.withTransaction {
+            val key = LocalLibraryState.mediaKey(media.isAnime, media.id)
+            val prev = dao.getEntryWithCategories(key)?.toDomainEntry()
+            val resolvedStatus = when {
+                merge && (prev?.status == "COMPLETED" || media.userStatus == "COMPLETED") -> "COMPLETED"
+                merge && prev != null && prev.progress >= (progress ?: 0) -> prev.status
+                else -> status ?: prev?.status ?: media.userStatus ?: LocalLibraryState.KEY_CURRENT
+            }
+            val resolvedProgress = if (merge) {
+                maxOf(progress ?: 0, prev?.progress ?: 0, media.userProgress ?: 0)
+            } else progress ?: prev?.progress ?: media.userProgress ?: 0
+            val resolvedScore = score ?: prev?.score ?: media.userScore
+            val resolvedRepeat = repeat ?: prev?.repeat ?: media.userRepeat
+            val resolvedNotes = notes ?: prev?.notes ?: media.notes
+            val resolvedFav = if (merge) prev?.isFav == true || isFav == true || media.isFav else isFav ?: prev?.isFav ?: media.isFav
+            val resolvedCats = if (merge) prev?.categoryIds.orEmpty() + categoryIds.orEmpty() else categoryIds ?: prev?.categoryIds ?: emptySet()
+            val resolvedPending = pendingTrackerSync ?: prev?.pendingTrackerSync ?: false
+            val defaultBaseline = maxOf(
+                resolvedProgress.toFloat(),
+                (media.anime?.nextAiringEpisode?.minus(1) ?: 0).coerceAtLeast(0).toFloat(),
+            )
+            val resolvedNotified = lastNotifiedNumber ?: prev?.lastNotifiedNumber ?: defaultBaseline
+            val updatedMedia = media.copy(
+                userStatus = resolvedStatus,
+                userProgress = resolvedProgress,
+                userScore = resolvedScore,
+                userRepeat = resolvedRepeat,
+                notes = resolvedNotes,
+                isFav = resolvedFav,
+            )
+            val saved = LocalLibraryEntry(
+                media = updatedMedia,
+                status = resolvedStatus,
+                progress = resolvedProgress,
+                score = resolvedScore,
+                repeat = resolvedRepeat,
+                notes = resolvedNotes,
+                isFav = resolvedFav,
+                categoryIds = resolvedCats,
+                updatedAtMs = System.currentTimeMillis(),
+                pendingTrackerSync = resolvedPending,
+                lastNotifiedNumber = resolvedNotified,
+            )
+            dao.saveEntryAndCategories(
+                entry = saved.toEntity(key),
+                categoryIds = if (categoryIds != null) resolvedCats else null,
+            )
+            saved
+        }
     }
 
     suspend fun toggleFavorite(media: Media): LocalLibraryEntry {
@@ -402,7 +420,7 @@ class LocalLibraryStore(
                         },
                     )
                 }
-                migrationPrefs.edit().putBoolean(KEY_MIGRATED_V1, true).apply()
+                migrationPrefs.edit { putBoolean(KEY_MIGRATED_V1, true) }
             } else if (dao.getCategoryOrder().isEmpty()) {
                 dao.replaceCategoryOrder(
                     LocalLibraryState.DEFAULT_CATEGORY_ORDER.mapIndexed { idx, k ->
@@ -417,10 +435,8 @@ class LocalLibraryStore(
     private suspend fun loadLegacyState(): LocalLibraryState? {
         legacyStateLoader?.let { return it() }
         val legacyKey = stringPreferencesKey("local_library_state_v1")
-        val raw = runCatching {
-            context.legacyLocalLibraryDataStore.data.first()[legacyKey]
-        }.getOrNull() ?: return null
-        return runCatching { json.decodeFromString<LocalLibraryState>(raw) }.getOrNull()
+        val raw = context.legacyLocalLibraryDataStore.data.first()[legacyKey] ?: return null
+        return json.decodeFromString<LocalLibraryState>(raw)
     }
 
     private fun assembleState(

@@ -72,7 +72,6 @@ fun MangaBrowseScreen(
     val uiSettings by viewModel.uiSettings.collectAsStateWithLifecycle()
     val user by authRepository.userProfile.collectAsStateWithLifecycle()
     val malUser by authRepository.malUser.collectAsStateWithLifecycle()
-    val discordUser by authRepository.discordUser.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var showProfileSheet by remember { mutableStateOf(false) }
@@ -248,7 +247,6 @@ fun MangaBrowseScreen(
         ProfileQuickSheet(
             user = user,
             malUser = malUser,
-            discordUser = discordUser,
             onDismiss = { showProfileSheet = false },
             onLoginAnilist = {
                 showProfileSheet = false
@@ -261,13 +259,6 @@ fun MangaBrowseScreen(
             onToggleMal = {
                 if (malUser == null) scope.launch { authRepository.launchMalLogin(context) }
                 else scope.launch { authRepository.logoutMal() }
-            },
-            onToggleDiscord = {
-                if (discordUser != null) scope.launch { authRepository.logoutDiscord() }
-                else {
-                    showProfileSheet = false
-                    onOpenSettings()
-                }
             },
             onOpenExtensions = {
                 showProfileSheet = false

@@ -1,5 +1,7 @@
 package app.shenryu.feature.reader
 
+import androidx.lifecycle.lifecycleScope
+
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
@@ -125,10 +127,29 @@ class MangaReaderActivity : ComponentActivity() {
     private val settingsStore: SettingsStore by inject()
     private var volumePageHandler: ((Int) -> Unit)? = null
 
+    private var loadingSession: kotlinx.coroutines.Job? = null
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openSession(intent)
+    }
+
+    private fun openSession(request: android.content.Intent) {
+        loadingSession?.cancel()
+        loadingSession = lifecycleScope.launch {
+            val session = app.shenryu.feature.player.PlaybackSession.read(this@MangaReaderActivity, request)
+            if (session == null) {
+                android.widget.Toast.makeText(applicationContext, "Session expired. Reopen the title.", android.widget.Toast.LENGTH_SHORT).show()
+                finish()
+            } else viewModel.initFromHandoff(session)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        viewModel.initFromHandoff()
+        openSession(intent)
 
         setContent {
             val generalSettings by settingsStore.generalSettings.collectAsStateWithLifecycle(initialValue = AppGeneralSettings())

@@ -1,5 +1,7 @@
 package app.shenryu.parsers.anime
 
+import androidx.core.net.toUri
+
 import android.net.Uri
 import app.shenryu.core.model.VideoServer
 import app.shenryu.core.network.HttpClient
@@ -18,7 +20,7 @@ import app.shenryu.parsers.anime.extractors.VidStreaming
 
 object AnimeExtractors {
     fun getExtractor(httpClient: HttpClient, server: VideoServer): VideoExtractor? {
-        val rawHost = Uri.parse(server.embed.url).host ?: return null
+        val rawHost = server.embed.url.toUri().host ?: return null
         val domain = rawHost.removePrefix("www.")
         return when {
             domain == "filemoon.to" || domain == "filemoon.sx" -> FileMoon(httpClient, server)

@@ -16,7 +16,6 @@ import app.shenryu.data.anilist.AnilistMutations
 import app.shenryu.data.anilist.AnilistQueries
 import app.shenryu.data.backup.BackupDecoder
 import app.shenryu.data.backup.BackupImporter
-import app.shenryu.data.discord.DiscordRpcClient
 import app.shenryu.data.mal.MalClient
 import app.shenryu.data.metadata.AniSkipApi
 import app.shenryu.data.metadata.AppUpdater
@@ -73,7 +72,6 @@ val dataModule = module {
     single { AnilistQueries(get(), get(), get()) }
     single { AnilistMutations(get()) }
     single { MalClient(get(), get()) }
-    single { DiscordRpcClient(get(), get()) }
 
     single { JikanApi(get()) }
     single { KitsuApi(get()) }
@@ -82,13 +80,13 @@ val dataModule = module {
     single { TraceMoeApi(get()) }
     single { AppUpdater(androidContext(), get()) }
 
-    single { AuthRepository(get(), get(), get(), get(), get()) }
+    single { AuthRepository(get(), get(), get(), get()) }
     single { MediaRepository(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { TrackerSyncManager(get(), get(), get(), get()) }
     single { LibraryReleaseChecker(androidContext(), get(), get(), get(), get(), get()) }
     single { BackupDecoder(androidContext()) }
     single { BackupImporter(get(), get(), get(), get(), get(), get(), get()) }
-    single { BackupRestoreCoordinator(context = androidContext(), backupDecoder = get()) }
+    single { BackupRestoreCoordinator(context = androidContext(), backupDecoder = get(), tokenStore = get()) }
     factory { ProgressSyncUseCase(get(), get(), get()) }
 }
 
@@ -102,7 +100,7 @@ val parserModule = module {
 }
 
 val viewModelModule = module {
-    viewModel { HomeViewModel(androidContext(), get(), get(), get(), get(), get()) }
+    viewModel { HomeViewModel(androidContext().applicationContext as android.app.Application, get(), get(), get(), get(), get()) }
     viewModel { AnimeBrowseViewModel(get(), get(), get()) }
     viewModel { MangaBrowseViewModel(get(), get(), get()) }
     viewModel { SearchViewModel(get(), get(), get()) }
@@ -111,6 +109,6 @@ val viewModelModule = module {
     viewModel { MediaDetailsViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { VideoPlayerViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { MangaReaderViewModel(get(), get(), get(), get(), get()) }
-    viewModel { UpdatesViewModel(androidContext(), get(), get(), get()) }
+    viewModel { UpdatesViewModel(androidContext().applicationContext as android.app.Application, get(), get(), get()) }
     viewModel { SourceBrowseViewModel(get(), get()) }
 }

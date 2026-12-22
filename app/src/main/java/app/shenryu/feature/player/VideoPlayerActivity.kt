@@ -1,5 +1,11 @@
 package app.shenryu.feature.player
 
+import kotlinx.coroutines.launch
+
+import androidx.lifecycle.lifecycleScope
+
+import androidx.core.net.toUri
+
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -146,6 +152,25 @@ class VideoPlayerActivity : ComponentActivity() {
     private val settingsStore: SettingsStore by inject()
     private var inPipMode by mutableStateOf(false)
 
+    private var loadingSession: kotlinx.coroutines.Job? = null
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openSession(intent)
+    }
+
+    private fun openSession(request: android.content.Intent) {
+        loadingSession?.cancel()
+        loadingSession = lifecycleScope.launch {
+            val session = app.shenryu.feature.player.PlaybackSession.read(this@VideoPlayerActivity, request)
+            if (session == null) {
+                android.widget.Toast.makeText(applicationContext, "Session expired. Reopen the title.", android.widget.Toast.LENGTH_SHORT).show()
+                finish()
+            } else viewModel.initFromHandoff(session)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -153,7 +178,7 @@ class VideoPlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
 
-        viewModel.initFromHandoff()
+        openSession(intent)
 
         setContent {
             val generalSettings by settingsStore.generalSettings.collectAsStateWithLifecycle(initialValue = AppGeneralSettings())
@@ -193,6 +218,11 @@ class VideoPlayerActivity : ComponentActivity() {
         ) {
             enterPictureInPictureMode(
                 PictureInPictureParams.Builder()
+                    .apply {
+                        if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(true)
+                        val bounds = android.graphics.Rect()
+                        if (window.decorView.getGlobalVisibleRect(bounds)) setSourceRectHint(bounds)
+                    }
                     .setAspectRatio(Rational(16, 9))
                     .build(),
             )
@@ -292,14 +322,11 @@ private fun VideoPlayerScreen(
         }
     }
 
-    LaunchedEffect(video?.file?.url, subtitle?.file?.url, settings.subtitles) {
-        if (video == null) return@LaunchedEffect
+    LaunchedEffect(video?.file?.url, subtitle?.file?.url, settings.subtitles, state.savedPositionMs) {
+        if (video == null || state.savedPositionMs < 0) return@LaunchedEffect
         playerError = null
-        val mergedHeaders = NetworkDefaults.defaultHeaders + video.file.headers + subtitle?.file?.headers.orEmpty()
-        val dataSourceFactory = DataSource.Factory {
-            OkHttpDataSource.Factory(networkManager.okHttpClient).createDataSource().apply {
-                mergedHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
-            }
+        val dataSourceFactory = withContext(Dispatchers.IO) {
+            VideoDownloadHelper.playbackSource(context, video, subtitle)
         }
         val mimeType = when (video.format) {
             VideoType.M3U8 -> MimeTypes.APPLICATION_M3U8
@@ -307,7 +334,7 @@ private fun VideoPlayerScreen(
             VideoType.CONTAINER -> MimeTypes.APPLICATION_MP4
         }
         val builder = MediaItem.Builder()
-            .setUri(Uri.parse(video.file.url))
+            .setUri(video.file.url.toUri())
             .setMimeType(mimeType)
         if (subtitle != null && settings.subtitles) {
             val fallbackMime = when (subtitle.type) {
@@ -315,15 +342,15 @@ private fun VideoPlayerScreen(
                 app.shenryu.core.model.SubtitleType.ASS -> MimeTypes.TEXT_SSA
                 app.shenryu.core.model.SubtitleType.SRT -> MimeTypes.APPLICATION_SUBRIP
             }
-            val subMime = detectSubtitleMimeType(
+            val subMime = if (state.currentServer?.serverName == "Downloads") fallbackMime else detectSubtitleMimeType(
                 client = networkManager.okHttpClient,
                 url = subtitle.file.url,
-                headers = mergedHeaders,
+                headers = NetworkDefaults.defaultHeaders + subtitle.file.headers,
                 fallbackMime = fallbackMime,
             )
             builder.setSubtitleConfigurations(
                 listOf(
-                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.file.url))
+                    MediaItem.SubtitleConfiguration.Builder(subtitle.file.url.toUri())
                         .setMimeType(subMime)
                         .setLanguage(subtitle.language)
                         .setLabel(subtitle.language)
@@ -345,11 +372,18 @@ private fun VideoPlayerScreen(
     }
 
     // Progress & Auto-Skip AniSkip poll loop
-    LaunchedEffect(exoPlayer, settings.autoSkipOpEd) {
+    LaunchedEffect(exoPlayer, settings.autoSkipOpEd, state.currentEpisode) {
+        var lastSaved = -1L
         while (true) {
             currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
-            viewModel.onPlaybackProgress(currentPositionMs, durationMs)
+            if (!state.isLoadingStreams && state.savedPositionMs >= 0 && exoPlayer.playbackState == Player.STATE_READY) {
+                viewModel.onPlaybackProgress(currentPositionMs, durationMs)
+                if (currentPositionMs > 0 && currentPositionMs / 10000L != lastSaved) {
+                    lastSaved = currentPositionMs / 10000L
+                    viewModel.savePosition(currentPositionMs)
+                }
+            }
             val currentSec = currentPositionMs / 1000.0
             val activeStamp = state.aniSkipStamps.firstOrNull {
                 currentSec in it.interval.startTime..it.interval.endTime
@@ -615,7 +649,8 @@ private fun VideoPlayerScreen(
                                         onClick = {
                                             VideoDownloadHelper.startDownload(
                                                 context = context,
-                                                title = "${state.media?.displayTitle()} Ep ${state.currentEpisode?.number}",
+                                                media = state.media ?: return@PlayerCircleButton,
+                                                episode = state.currentEpisode ?: return@PlayerCircleButton,
                                                 video = video,
                                                 subtitle = subtitle,
                                             )
@@ -1095,6 +1130,7 @@ private suspend fun detectSubtitleMimeType(
     }.getOrDefault(fallbackMime)
 }
 
+@OptIn(UnstableApi::class)
 private fun buildCaptionStyle(settings: PlayerSettings): CaptionStyleCompat {
     val palette = intArrayOf(
         Color.WHITE,

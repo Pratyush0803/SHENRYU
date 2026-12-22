@@ -1,5 +1,27 @@
 package app.shenryu.worker
 
+import kotlinx.coroutines.withContext
+
+import kotlinx.coroutines.Dispatchers
+
+import app.shenryu.core.model.FileUrl
+
+import androidx.media3.exoplayer.offline.DownloaderFactory
+
+import androidx.media3.datasource.ResolvingDataSource
+
+import androidx.media3.exoplayer.offline.DefaultDownloadIndex
+
+import androidx.media3.exoplayer.offline.DefaultDownloaderFactory
+
+import androidx.media3.datasource.cache.CacheDataSource
+
+import app.shenryu.core.model.VideoContainer
+
+import app.shenryu.feature.player.PlaybackSession
+
+import androidx.core.net.toUri
+
 import android.app.Notification
 import android.content.Context
 import android.content.Intent
@@ -45,26 +67,58 @@ object VideoDownloadHelper : KoinComponent {
             val dbProvider = StandaloneDatabaseProvider(context.applicationContext)
             val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads").apply { mkdirs() }
             val cache = downloadCache ?: SimpleCache(dir, NoOpCacheEvictor(), dbProvider).also { downloadCache = it }
-            val dsFactory = DataSource.Factory {
-                OkHttpDataSource.Factory(networkManager.okHttpClient).createDataSource().apply {
-                    NetworkDefaults.defaultHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
-                }
+            val executor = Executors.newFixedThreadPool(4)
+            val factory = DownloaderFactory { request ->
+                val session = session(request)
+                val container = session?.containers?.firstOrNull()
+                val upstream = source(container?.videos?.firstOrNull()?.file, container?.subtitles?.firstOrNull()?.file)
+                DefaultDownloaderFactory(
+                    CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(upstream), executor,
+                ).createDownloader(request)
             }
-            DownloadManager(
-                context.applicationContext,
-                dbProvider,
-                cache,
-                dsFactory,
-                Executors.newFixedThreadPool(4),
-            ).apply {
+            DownloadManager(context.applicationContext, DefaultDownloadIndex(dbProvider), factory).apply {
                 maxParallelDownloads = 3
             }.also { downloadManager = it }
         }
     }
 
+    private fun source(video: FileUrl?, caption: FileUrl?): DataSource.Factory {
+        val upstream = OkHttpDataSource.Factory(networkManager.okHttpClient)
+        return ResolvingDataSource.Factory(upstream) { spec ->
+            val uri = spec.uri
+            val headers = when {
+                caption != null && uri.toString() == caption.url -> caption.headers
+                video != null && video.url.toUri().let { it.scheme == uri.scheme && it.authority == uri.authority } -> video.headers
+                else -> emptyMap()
+            }
+            spec.withAdditionalHeaders(NetworkDefaults.defaultHeaders + headers)
+        }
+    }
+
+    fun playbackSource(context: Context, video: Video, subtitle: Subtitle?): DataSource.Factory {
+        getDownloadManager(context)
+        return CacheDataSource.Factory().setCache(requireNotNull(downloadCache))
+            .setCacheWriteDataSinkFactory(null)
+            .setUpstreamDataSourceFactory(source(video.file, subtitle?.file))
+    }
+
+    fun session(request: DownloadRequest): PlaybackSession? = runCatching {
+        NetworkDefaults.json.decodeFromString(PlaybackSession.serializer(), request.data.decodeToString())
+    }.getOrNull()
+
+    fun label(request: DownloadRequest): String = session(request)?.let {
+        "${it.media.mainName()} Ep ${it.episodes.first().number}"
+    } ?: request.id
+
+    suspend fun completedKeys(context: Context): Set<String> = withContext(Dispatchers.IO) {
+        listDownloads(context).filter { it.state == Download.STATE_COMPLETED && !it.request.id.endsWith(":caption") }
+            .mapNotNull { session(it.request)?.media?.id?.toString() }.toSet()
+    }
+
     fun startDownload(
         context: Context,
-        title: String,
+        media: app.shenryu.core.model.Media,
+        episode: app.shenryu.core.model.Episode,
         video: Video,
         subtitle: Subtitle? = null,
     ) {
@@ -73,15 +127,19 @@ object VideoDownloadHelper : KoinComponent {
             VideoType.DASH -> MimeTypes.APPLICATION_MPD
             VideoType.CONTAINER -> MimeTypes.APPLICATION_MP4
         }
-        val req = DownloadRequest.Builder(title, Uri.parse(video.file.url))
-            .setMimeType(mime)
-            .build()
-        DownloadService.sendAddDownload(
-            context,
-            VideoDownloadService::class.java,
-            req,
-            false,
+        val key = "anime:${media.id}:${episode.number}"
+        val session = PlaybackSession(
+            media, listOf(episode),
+            containers = listOf(VideoContainer("Downloads", listOf(video), listOfNotNull(subtitle))),
         )
+        val data = NetworkDefaults.json.encodeToString(PlaybackSession.serializer(), session).encodeToByteArray()
+        val req = DownloadRequest.Builder(key, video.file.url.toUri()).setMimeType(mime).setData(data).build()
+        DownloadService.sendAddDownload(context, VideoDownloadService::class.java, req, false)
+        if (subtitle != null) {
+            val caption = DownloadRequest.Builder("$key:caption", subtitle.file.url.toUri())
+                .setMimeType(MimeTypes.TEXT_VTT).setData(data).build()
+            DownloadService.sendAddDownload(context, VideoDownloadService::class.java, caption, false)
+        }
     }
 
     fun listDownloads(context: Context): List<Download> = runCatching {
@@ -111,6 +169,9 @@ object VideoDownloadHelper : KoinComponent {
     fun removeDownload(context: Context, id: String) {
         runCatching {
             DownloadService.sendRemoveDownload(context, VideoDownloadService::class.java, id, false)
+            if (id.startsWith("anime:") && !id.endsWith(":caption")) {
+                DownloadService.sendRemoveDownload(context, VideoDownloadService::class.java, "$id:caption", false)
+            }
         }
     }
 
@@ -134,7 +195,7 @@ class VideoDownloadService : DownloadService(
     override fun getScheduler(): Scheduler = PlatformScheduler(this, 1002)
 
     override fun getForegroundNotification(downloads: MutableList<Download>, notMetRequirements: Int): Notification {
-        val title = downloads.firstOrNull()?.request?.id ?: "Downloading media"
+        val title = downloads.firstOrNull()?.request?.let(VideoDownloadHelper::label) ?: "Downloading media"
         return NotificationCompat.Builder(this, ShenryuApp.CHANNEL_DOWNLOADS)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("SHENRYU Downloads")

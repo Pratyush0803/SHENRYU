@@ -11,7 +11,6 @@ An open-source Android client for **AniList** and **MyAnimeList**, built with **
 - **AniList & MyAnimeList Sync**
   - AniList OAuth2 login, seasonal discovery, trending carousels, advanced search & filters, airing calendar, character/staff/studio pages, custom lists, and full list entry editing.
   - MyAnimeList OAuth2 (PKCE) progress and status synchronization.
-  - Optional Discord Gateway v10 Rich Presence.
 - **Metadata & Scene Discovery**
   - Episode titles/thumbnails via **Kitsu**, filler tags via **Jikan**, OP/ED/Recap skip timestamps via **AniSkip**, and anime screenshot scene lookup.
 - **Video Player (Media3 ExoPlayer)**
@@ -60,9 +59,13 @@ An open-source Android client for **AniList** and **MyAnimeList**, built with **
    GITHUB_REPO=Pratyush0803/SHENRYU
    ```
 
-4. **Run tests & build the APK**
+4. **Prepare local resources**
+
+   Compile with Android SDK 37.2. Use the private branding archive's drawable-nodpi artwork as shenryu_crest.png and shenryu_crest_dark.png alongside the two splash PNGs. Keep private assets out of Git. Legacy density PNGs have been replaced by XML launchers. CI builds on branches can generate placeholders.
+
+5. **Run tests & build the APK**
    ```bash
-   ./gradlew :app:testDebugUnitTest :app:assembleDebug
+   ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
    ```
 
 ---
@@ -72,8 +75,8 @@ An open-source Android client for **AniList** and **MyAnimeList**, built with **
 The workflow in [.github/workflows/android.yml](.github/workflows/android.yml) runs unit tests, builds APKs, and publishes GitHub Releases on version tags (`v*`). Add these repository secrets under **Settings → Secrets and variables → Actions** for CI builds:
 - `ANILIST_CLIENT_ID`
 - `MAL_CLIENT_ID`
-- `BRANDING_ASSETS_TOKEN` *(optional GitHub token with read access to private `SHENRYU_ASSETS` repo; or `BRANDING_ASSETS_URL` / `BRANDING_ASSETS_B64` — CI generates fallback placeholders when unset)*
-- `KEYSTORE_B64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` *(optional for signed release APKs on `v*` tags)*
+- `BRANDING_ASSETS_TOKEN` *(optional GitHub token with read access to private `SHENRYU_ASSETS` repo; or `BRANDING_ASSETS_URL` / `BRANDING_ASSETS_B64` — required on release tags, with fallback placeholders on branches)*
+- `KEYSTORE_B64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` *(required for signed release APKs on `v*` tags)*
 
 ---
 

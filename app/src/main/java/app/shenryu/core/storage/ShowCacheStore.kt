@@ -18,17 +18,32 @@ class ShowCacheStore(
 ) {
     private val cacheDir = File(context.filesDir, "shenryu_state").apply { mkdirs() }
 
+    @PublishedApi internal val ioLock = Any()
+
     suspend inline fun <reified T> save(key: String, value: T) = withContext(Dispatchers.IO) {
         runCatching {
             val file = fileForKey(key)
-            file.writeText(json.encodeToString(value))
+            val bytes = json.encodeToString(value).encodeToByteArray()
+            synchronized(ioLock) {
+                val atomic = androidx.core.util.AtomicFile(file)
+                val stream = atomic.startWrite()
+                try {
+                    stream.write(bytes)
+                    atomic.finishWrite(stream)
+                } catch (error: Throwable) {
+                    atomic.failWrite(stream)
+                    throw error
+                }
+            }
         }
     }
 
     suspend inline fun <reified T> load(key: String): T? = withContext(Dispatchers.IO) {
         val file = fileForKey(key)
-        if (!file.exists()) return@withContext null
-        runCatching { json.decodeFromString<T>(file.readText()) }.getOrNull()
+        runCatching {
+            val bytes = synchronized(ioLock) { androidx.core.util.AtomicFile(file).readFully() }
+            json.decodeFromString<T>(bytes.decodeToString())
+        }.getOrNull()
     }
 
     suspend fun listKeysWithPrefix(prefix: String): List<String> = withContext(Dispatchers.IO) {

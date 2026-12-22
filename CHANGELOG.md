@@ -2,6 +2,20 @@
 
 All notable changes to **SHENRYU** are documented in this file.
 
+## [1.0.3] - 2026-12-22
+
+### Improved
+- **Safer Tracker Sync & Backup Restore**: Sync-disabled restores now stay strictly local, title-only matches require unique exact matches without unrelated fallbacks, and queued edits/deletions are scoped per provider (AniList & MyAnimeList) and signed-in account.
+- **Better Data Integrity**: Transactional backup merging preserves higher local progress and categories, Room migrations are strictly enforced through schema v3, per-item progress updates save atomically, and backup archive staging runs off the UI thread with size caps.
+- **Offline Downloads & Media Playback**: Saved episodes now play from the local download cache with episode metadata and scoped stream/subtitle headers, accurate completed download badges, and a declared foreground service type for reliable background downloads.
+- **Cleaner Theme Settings**: Simplified app theming to **Washi Light** and **Sumi Dark** by removing the Follow System option; existing Follow System selections automatically fall back to Washi Light.
+
+### Fixed
+- Guarded automatic completion against rewinding higher tracker progress, rejected incomplete OAuth/token responses, validated AniList callback state, and checked HTTP/GraphQL errors before confirming updates.
+- Fixed chapter/episode and search request race conditions, unified resume positions between Details and players/readers, handled fractional/special items accurately, paused novel position saves in Incognito, and only recorded release notifications after delivery.
+- Retired legacy personal-token Discord Rich Presence, disabled OS auto-backup for app data, restricted update file sharing paths, cleared only Coil/HTTP caches off the UI thread, capped image search input size, and resolved all Android lint errors and warnings.
+- Updated dependencies and release CI checks (lint, pinned actions, signature verification, and strict ABI-compatible updater matching).
+
 ## [1.0.2] - 2026-12-20
 
 ### Added

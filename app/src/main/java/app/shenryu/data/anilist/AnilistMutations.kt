@@ -20,7 +20,9 @@ class AnilistMutations(private val client: AnilistClient) {
         val vars = buildJsonObject {
             if (isAnime) put("animeId", id) else put("mangaId", id)
         }
-        return client.executeQuery<JsonObject>(query, vars) != null
+        val data = client.executeQuery<JsonObject>(query, vars)?.get("data") as? JsonObject ?: return false
+        val result = data["ToggleFavourite"] as? JsonObject ?: return false
+        return result.isNotEmpty()
     }
 
     suspend fun editList(
@@ -59,12 +61,16 @@ class AnilistMutations(private val client: AnilistClient) {
             status?.let { put("status", it) }
             customLists?.let { list -> put("customLists", JsonArray(list.map { JsonPrimitive(it) })) }
         }
-        return client.executeQuery<JsonObject>(query, vars) != null
+        val data = client.executeQuery<JsonObject>(query, vars)?.get("data") as? JsonObject ?: return false
+        val result = data["SaveMediaListEntry"] as? JsonObject ?: return false
+        return (result["id"]?.toString()?.toIntOrNull() ?: 0) > 0
     }
 
     suspend fun deleteList(listId: Int): Boolean {
         val query = "mutation(${'$'}id:Int){DeleteMediaListEntry(id:${'$'}id){deleted}}"
         val vars = buildJsonObject { put("id", listId) }
-        return client.executeQuery<JsonObject>(query, vars) != null
+        val data = client.executeQuery<JsonObject>(query, vars)?.get("data") as? JsonObject ?: return false
+        val result = data["DeleteMediaListEntry"] as? JsonObject ?: return false
+        return result["deleted"] == JsonPrimitive(true)
     }
 }

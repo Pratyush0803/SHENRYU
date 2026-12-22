@@ -1,5 +1,7 @@
 package app.shenryu.parsers.anime.extractors
 
+import androidx.core.net.toUri
+
 import android.net.Uri
 import android.util.Base64
 import app.shenryu.core.model.FileUrl
@@ -48,7 +50,7 @@ class RapidCloud(httpClient: HttpClient, override val server: VideoServer) : Vid
         val keyCoords = fetchDecryptKeyCoords()
         if (keyCoords.isEmpty()) return VideoContainer(server.name)
 
-        val embedUri = Uri.parse(server.embed.url)
+        val embedUri = server.embed.url.toUri()
         val id = embedUri.path?.substringAfterLast("/") ?: return VideoContainer(server.name)
         val jsonLink = "https://${embedUri.host}/ajax/embed-6-v2/getSources?id=$id"
         val res = httpClient.get(jsonLink)

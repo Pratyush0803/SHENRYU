@@ -33,6 +33,7 @@ data class MalTokenData(
     @SerialName("refresh_token") val refreshToken: String = "",
     val savedAtMs: Long = System.currentTimeMillis(),
 ) {
+    fun valid() = accessToken.isNotBlank() && refreshToken.isNotBlank() && expiresIn > 0
     val expiresAtMs: Long get() = savedAtMs + (expiresIn * 1000L)
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtMs - 60_000L
 }
@@ -98,13 +99,20 @@ class TokenStore(
     private val anilistKey = stringPreferencesKey("anilist_token")
     private val malKey = stringPreferencesKey("mal_token")
     private val malChallengeKey = stringPreferencesKey("mal_code_challenge")
+    val sessionLock = kotlinx.coroutines.sync.Mutex()
+    private val aniOwner = androidx.datastore.preferences.core.intPreferencesKey("anilist_owner")
+    private val malOwner = androidx.datastore.preferences.core.intPreferencesKey("mal_owner")
+
+    suspend fun owner(mal: Boolean): Int? = context.tokenDataStore.data.first()[if (mal) malOwner else aniOwner]
+
+    suspend fun bindOwner(mal: Boolean, id: Int) {
+        context.tokenDataStore.edit { it[if (mal) malOwner else aniOwner] = id }
+    }
+
     private val discordKey = stringPreferencesKey("discord_token")
 
     val anilistTokenFlow: Flow<String?> = context.tokenDataStore.data.map { prefs ->
         prefs[anilistKey]?.let { KeystoreTokenCrypto.decrypt(it) }
-    }
-    val discordTokenFlow: Flow<String?> = context.tokenDataStore.data.map { prefs ->
-        prefs[discordKey]?.let { KeystoreTokenCrypto.decrypt(it) }
     }
     val malTokenFlow: Flow<MalTokenData?> = context.tokenDataStore.data.map { prefs ->
         val decrypted = prefs[malKey]?.let { KeystoreTokenCrypto.decrypt(it) } ?: return@map null
@@ -112,23 +120,44 @@ class TokenStore(
     }
 
     suspend fun getAnilistToken(): String? = anilistTokenFlow.first()
-    suspend fun saveAnilistToken(token: String) {
-        context.tokenDataStore.edit { it[anilistKey] = KeystoreTokenCrypto.encrypt(token) }
+    suspend fun saveAnilistToken(token: String, owner: Int) {
+        context.tokenDataStore.edit {
+            it[anilistKey] = KeystoreTokenCrypto.encrypt(token)
+            it[aniOwner] = owner
+        }
     }
 
     suspend fun clearAnilistToken() {
-        context.tokenDataStore.edit { it.remove(anilistKey) }
+        context.tokenDataStore.edit {
+            it.remove(anilistKey)
+            it.remove(aniOwner)
+        }
     }
 
     suspend fun getMalToken(): MalTokenData? = malTokenFlow.first()
-    suspend fun saveMalToken(token: MalTokenData) {
+    suspend fun saveMalToken(token: MalTokenData, owner: Int? = null, previous: MalTokenData? = null): Boolean {
+        if (!token.valid()) return false
+        var saved = false
         val raw = json.encodeToString(token.copy(savedAtMs = System.currentTimeMillis()))
-        context.tokenDataStore.edit { it[malKey] = KeystoreTokenCrypto.encrypt(raw) }
+        context.tokenDataStore.edit {
+            if (previous != null) {
+                val current = it[malKey]?.let(KeystoreTokenCrypto::decrypt) ?: return@edit
+                if (json.decodeFromString<MalTokenData>(current) != previous) return@edit
+            }
+            it[malKey] = KeystoreTokenCrypto.encrypt(raw)
+            if (owner != null) {
+                it[malOwner] = owner
+                it.remove(malChallengeKey)
+            }
+            saved = true
+        }
+        return saved
     }
 
     suspend fun clearMalToken() {
         context.tokenDataStore.edit {
             it.remove(malKey)
+            it.remove(malOwner)
             it.remove(malChallengeKey)
         }
     }
@@ -141,11 +170,6 @@ class TokenStore(
         context.tokenDataStore.data.map { prefs ->
             prefs[malChallengeKey]?.let { KeystoreTokenCrypto.decrypt(it) }
         }.first()
-
-    suspend fun getDiscordToken(): String? = discordTokenFlow.first()
-    suspend fun saveDiscordToken(token: String) {
-        context.tokenDataStore.edit { it[discordKey] = KeystoreTokenCrypto.encrypt(token) }
-    }
 
     suspend fun clearDiscordToken() {
         context.tokenDataStore.edit { it.remove(discordKey) }

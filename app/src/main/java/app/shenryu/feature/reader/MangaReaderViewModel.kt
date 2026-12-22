@@ -1,5 +1,9 @@
 package app.shenryu.feature.reader
 
+import kotlinx.coroutines.isActive
+
+import app.shenryu.core.storage.ItemProgressStore
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.shenryu.core.model.MangaChapter
@@ -9,9 +13,7 @@ import app.shenryu.core.storage.CurrentReaderSettings
 import app.shenryu.core.storage.ReaderSettings
 import app.shenryu.core.storage.SettingsStore
 import app.shenryu.core.storage.ShowCacheStore
-import app.shenryu.data.discord.DiscordRpcClient
 import app.shenryu.data.repository.ProgressSyncUseCase
-import app.shenryu.feature.player.MediaSessionHandoff
 import app.shenryu.parsers.base.SourceRegistry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,10 +39,10 @@ data class MangaReaderUiState(
 }
 
 class MangaReaderViewModel(
+    private val positions: ItemProgressStore,
     private val settingsStore: SettingsStore,
     private val cacheStore: ShowCacheStore,
     private val progressSyncUseCase: ProgressSyncUseCase,
-    private val discordRpcClient: DiscordRpcClient,
     private val sourceRegistry: SourceRegistry,
 ) : ViewModel() {
 
@@ -50,18 +52,23 @@ class MangaReaderViewModel(
     private val _uiState = MutableStateFlow(MangaReaderUiState())
     val uiState: StateFlow<MangaReaderUiState> = _uiState.asStateFlow()
 
-    fun initFromHandoff() {
-        val media = MediaSessionHandoff.activeMangaMedia ?: return
-        val chapters = MediaSessionHandoff.activeChapters
-        val idx = MediaSessionHandoff.activeChapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
+    private var chapterJob: kotlinx.coroutines.Job? = null
+    private var sessionJob: kotlinx.coroutines.Job? = null
 
-        viewModelScope.launch {
+    fun initFromHandoff(session: app.shenryu.feature.player.PlaybackSession) {
+        val media = session.media
+        val chapters = session.chapters
+        val idx = session.chapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
+
+        chapterJob?.cancel()
+        sessionJob?.cancel()
+        sessionJob = viewModelScope.launch {
             val global = settingsStore.getReaderSettings()
             var perMedia = cacheStore.load<CurrentReaderSettings>("${media.id}_reader_settings") ?: global.default
             if (global.autoDetectWebtoon && media.countryOfOrigin in listOf("KR", "CN")) {
                 perMedia = perMedia.asWebtoon()
             }
-            val parser = sourceRegistry.getMangaParser(media.selected?.source ?: 0, media.isAdult)
+            val parser = sourceRegistry.getMangaParser(media.selected?.let { sourceRegistry.resolveIndex(media, it) } ?: 0, media.isAdult)
             _uiState.update {
                 it.copy(
                     media = media,
@@ -79,9 +86,10 @@ class MangaReaderViewModel(
         val state = _uiState.value
         val media = state.media ?: return
         val chapter = state.chapters.getOrNull(index) ?: return
-        val parser = sourceRegistry.getMangaParser(media.selected?.source ?: 0, media.isAdult)
+        val parser = sourceRegistry.getMangaParser(media.selected?.let { sourceRegistry.resolveIndex(media, it) } ?: 0, media.isAdult)
 
-        viewModelScope.launch {
+        chapterJob?.cancel()
+        chapterJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     currentChapterIndex = index,
@@ -92,7 +100,10 @@ class MangaReaderViewModel(
                 )
             }
             val imgs = runCatching { parser.loadImages(chapter) }.getOrDefault(emptyList())
-            val savedPage = cacheStore.load<Int>("${media.id}_${chapter.number}_page") ?: 0
+            val record = positions.getRecord(false, media.id)
+            val imported = ItemProgressStore.getResumePosition(record, chapter.link, chapter.number)
+            val savedPage = if (imported > 0) imported.toInt() else cacheStore.load<Int>("${media.id}_${chapter.number}_page") ?: 0
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive || _uiState.value.currentChapter != chapter) return@launch
             _uiState.update {
                 it.copy(
                     images = imgs,
@@ -100,7 +111,6 @@ class MangaReaderViewModel(
                     isLoading = false,
                 )
             }
-            updateDiscordPresence()
         }
     }
 
@@ -112,7 +122,9 @@ class MangaReaderViewModel(
         viewModelScope.launch {
             val incognito = settingsStore.getUiSettings().incognitoMode
             if (!incognito) {
-                cacheStore.save("${media.id}_${chapter.number}_page", page)
+                if (positions.saveResume(false, media.id, chapter.link, chapter.number, page.toLong())) {
+                    cacheStore.remove("${media.id}_${chapter.number}_page")
+                }
             }
             val isLastPage = state.images.isNotEmpty() && page >= state.images.lastIndex
             if (isLastPage && !state.progressUpdatedForChapter && !state.askProgressUpdate && !incognito) {
@@ -150,22 +162,5 @@ class MangaReaderViewModel(
         }
     }
 
-    private fun updateDiscordPresence() {
-        val media = _uiState.value.media ?: return
-        val ch = _uiState.value.currentChapter ?: return
-        discordRpcClient.updatePresence(
-            activityName = media.userPreferredName,
-            details = "Chapter ${ch.number}${ch.title?.let { " — $it" } ?: ""}",
-            state = "Reading on SHENRYU",
-            type = 3,
-            largeImageUrl = media.cover,
-            largeText = media.userPreferredName,
-            startTimestamp = System.currentTimeMillis(),
-        )
-    }
 
-    override fun onCleared() {
-        discordRpcClient.close()
-        super.onCleared()
-    }
 }

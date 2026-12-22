@@ -10,7 +10,6 @@ import app.shenryu.core.storage.LocalLibraryStore
 import app.shenryu.core.storage.ResolvedLibraryTab
 import app.shenryu.core.storage.SettingsStore
 import app.shenryu.core.storage.UiSettings
-import app.shenryu.data.discord.DiscordUser
 import app.shenryu.data.mal.MalUser
 import app.shenryu.data.repository.AuthRepository
 import app.shenryu.data.repository.MediaRepository
@@ -60,8 +59,9 @@ data class HomeUiState(
     val error: String? = null,
 )
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class HomeViewModel(
-    private val context: Context,
+    private val context: android.app.Application,
     private val authRepository: AuthRepository,
     private val mediaRepository: MediaRepository,
     settingsStore: SettingsStore,
@@ -73,7 +73,6 @@ class HomeViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     val userProfile: StateFlow<UserProfile?> = authRepository.userProfile
     val malUser: StateFlow<MalUser?> = authRepository.malUser
-    val discordUser: StateFlow<DiscordUser?> = authRepository.discordUser
     val uiSettings: StateFlow<UiSettings> = settingsStore.uiSettings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiSettings())
 
@@ -102,15 +101,13 @@ class HomeViewModel(
         }
         viewModelScope.launch {
             authRepository.loadSessions()
-            if (authRepository.isAnilistLoggedIn.first()) {
-                runCatching { trackerSyncManager.syncPendingIfEnabledOnLogin() }
-            }
+            runCatching { trackerSyncManager.syncPendingIfEnabledOnLogin() }
             refresh(isInitial = true)
-            authRepository.isAnilistLoggedIn
+            kotlinx.coroutines.flow.combine(authRepository.isAnilistLoggedIn, authRepository.isMalLoggedIn) { ani, mal -> ani to mal }
                 .distinctUntilChanged()
                 .drop(1)
                 .collectLatest { loggedIn ->
-                    if (loggedIn) {
+                    if (loggedIn.first || loggedIn.second) {
                         runCatching { trackerSyncManager.syncPendingIfEnabledOnLogin() }
                     }
                     refresh(isInitial = false)
@@ -215,7 +212,7 @@ class HomeViewModel(
                     }
                     val localEntries = mediaRepository.getLocalLibraryEntries()
                     val downloaded = runCatching {
-                        VideoDownloadHelper.listDownloads(context).mapTo(mutableSetOf()) { it.request.id.lowercase() }
+                        VideoDownloadHelper.completedKeys(context)
                     }.getOrDefault(emptySet())
                     val uid = userProfile.value?.id ?: 0
 

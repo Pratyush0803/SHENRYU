@@ -35,12 +35,39 @@ class ItemProgressStore(
         }.asStateFlow()
     }
 
-    suspend fun getRecord(isAnime: Boolean, mediaId: Int): MediaItemProgressRecord {
+    suspend fun getRecord(isAnime: Boolean, mediaId: Int): MediaItemProgressRecord = mutex.withLock {
         val k = key(isAnime, mediaId)
         val loaded = cacheStore.load<MediaItemProgressRecord>(k) ?: MediaItemProgressRecord()
         val flow = flows.getOrPut(k) { MutableStateFlow(loaded) }
         flow.value = loaded
-        return loaded
+        loaded
+    }
+
+    // Copy first so a failed Room transaction can be retried without losing the original.
+    suspend fun copyHistory(anime: Boolean, from: Int, to: Int) = mutex.withLock {
+        val old = cacheStore.load<MediaItemProgressRecord>(key(anime, from)) ?: return@withLock
+        val k = key(anime, to)
+        val current = cacheStore.load<MediaItemProgressRecord>(k) ?: MediaItemProgressRecord()
+        val merged = MediaItemProgressRecord(
+            readUrls = old.readUrls + current.readUrls,
+            readNumbers = old.readNumbers + current.readNumbers,
+            unreadOverrideUrls = (old.unreadOverrideUrls - current.readUrls) + current.unreadOverrideUrls,
+            unreadOverrideNumbers = (old.unreadOverrideNumbers - current.readNumbers) + current.unreadOverrideNumbers,
+            resumePositions = old.resumePositions + current.resumePositions,
+        )
+        cacheStore.save(k, merged).getOrThrow()
+        flows.getOrPut(k) { MutableStateFlow(merged) }.value = merged
+    }
+
+    suspend fun saveResume(anime: Boolean, id: Int, link: String, number: String, position: Long): Boolean = mutex.withLock {
+        val k = key(anime, id)
+        val current = cacheStore.load<MediaItemProgressRecord>(k) ?: MediaItemProgressRecord()
+        val item = normalizeUrlKey(link).ifBlank { normalizeNumberKey(number) }
+        if (item.isEmpty()) return@withLock false
+        val next = current.copy(resumePositions = current.resumePositions + (item to position.coerceAtLeast(0)))
+        if (cacheStore.save(k, next).isFailure) return@withLock false
+        flows.getOrPut(k) { MutableStateFlow(next) }.value = next
+        true
     }
 
     suspend fun setItemsCompleted(
@@ -86,7 +113,7 @@ class ItemProgressStore(
             unreadOverrideUrls = unreadUrls,
             unreadOverrideNumbers = unreadNumbers,
         )
-        cacheStore.save(k, updated)
+        cacheStore.save(k, updated).getOrElse { return@withLock current }
         flows.getOrPut(k) { MutableStateFlow(updated) }.value = updated
         updated
     }
@@ -153,8 +180,8 @@ class ItemProgressStore(
                 }
             }
             if (item.resumePosition > 0L) {
-                if (urlKey.isNotEmpty()) resumePositions[urlKey] = item.resumePosition
-                else if (numKey.isNotEmpty()) resumePositions[numKey] = item.resumePosition
+                if (urlKey.isNotEmpty()) resumePositions.putIfAbsent(urlKey, item.resumePosition)
+                else if (numKey.isNotEmpty()) resumePositions.putIfAbsent(numKey, item.resumePosition)
             }
         }
 
@@ -177,7 +204,7 @@ class ItemProgressStore(
             unreadOverrideNumbers = unreadNumbers,
             resumePositions = resumePositions,
         )
-        cacheStore.save(k, updated)
+        cacheStore.save(k, updated).getOrThrow()
         flows.getOrPut(k) { MutableStateFlow(updated) }.value = updated
     }
 
@@ -229,8 +256,8 @@ class ItemProgressStore(
             if (numKey.isNotEmpty() && numKey in record.unreadOverrideNumbers) return false
             if (numKey.isNotEmpty() && numKey in record.readNumbers) return true
 
-            val numInt = number.toFloatOrNull()?.toInt() ?: return false
-            return (fallbackProgress ?: 0) >= numInt
+            val value = number.toFloatOrNull() ?: return false
+            return value > 0f && value % 1f == 0f && (fallbackProgress ?: 0) >= value
         }
 
         fun getResumePosition(
@@ -256,7 +283,7 @@ class ItemProgressStore(
         ): Int {
             return items.mapNotNull { (link, number) ->
                 if (isCompleted(record, link, number, fallbackProgress)) {
-                    number.toFloatOrNull()?.toInt()
+                    number.toFloatOrNull()?.takeIf { it > 0 && it % 1f == 0f }?.toInt()
                 } else {
                     null
                 }

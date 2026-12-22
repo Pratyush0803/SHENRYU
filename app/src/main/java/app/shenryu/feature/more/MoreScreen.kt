@@ -1,5 +1,7 @@
 package app.shenryu.feature.more
 
+import androidx.compose.runtime.mutableIntStateOf
+
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -133,18 +135,19 @@ fun MoreScreen(
     val ui by settingsStore.uiSettings.collectAsStateWithLifecycle(initialValue = UiSettings())
     val general by settingsStore.generalSettings.collectAsStateWithLifecycle(initialValue = AppGeneralSettings())
     val localLibState by localLibraryStore.stateFlow.collectAsStateWithLifecycle(initialValue = LocalLibraryState())
+    val malConnected by authRepository.isMalLoggedIn.collectAsStateWithLifecycle(initialValue = false)
     val pendingSyncCount by trackerSyncManager.pendingSyncCountFlow.collectAsStateWithLifecycle(initialValue = 0)
 
     var downloads by remember {
-        mutableStateOf(VideoDownloadHelper.listDownloads(context))
+        mutableStateOf(emptyList<Download>())
     }
 
     var showDownloadsDialog by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
     var showAccountsDialog by remember { mutableStateOf(false) }
     var isSyncingTrackers by remember { mutableStateOf(false) }
-    var syncProcessed by remember { mutableStateOf(0) }
-    var syncTotal by remember { mutableStateOf(0) }
+    var syncProcessed by remember { mutableIntStateOf(0) }
+    var syncTotal by remember { mutableIntStateOf(0) }
     var syncTitle by remember { mutableStateOf("") }
     var syncResult by remember { mutableStateOf<TrackerSyncResult?>(null) }
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -471,7 +474,7 @@ fun MoreScreen(
                     MoreSwitchRow(
                         icon = Icons.Rounded.Sync,
                         title = "Auto-Sync on Login",
-                        subtitle = "Upload offline & restored entries when AniList connects",
+                        subtitle = "Retry pending edits for each connected account",
                         checked = general.autoSyncTrackersOnLogin,
                         onCheckedChange = { v ->
                             scope.launch { settingsStore.updateGeneralSettings { it.copy(autoSyncTrackersOnLogin = v) } }
@@ -480,12 +483,12 @@ fun MoreScreen(
                     HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     MoreNavRow(
                         icon = Icons.Rounded.Sync,
-                        title = "Sync Library to AniList & MAL",
-                        subtitle = if (pendingSyncCount > 0) "$pendingSyncCount pending upload" else "All local entries synced",
+                        title = "Retry queued tracker uploads",
+                        subtitle = if (pendingSyncCount > 0) "$pendingSyncCount pending upload" else "No queued uploads",
                         badgeText = if (pendingSyncCount > 0) "$pendingSyncCount" else null,
                         onClick = {
-                            if (!loggedIn) {
-                                Toast.makeText(context, "Connect AniList first to sync your library", Toast.LENGTH_SHORT).show()
+                            if (!loggedIn && !malConnected) {
+                                Toast.makeText(context, "Connect a tracker to sync your library", Toast.LENGTH_SHORT).show()
                                 authRepository.launchAnilistLogin(context)
                             } else if (!isSyncingTrackers) {
                                 isSyncingTrackers = true
@@ -495,7 +498,6 @@ fun MoreScreen(
                                 syncResult = null
                                 scope.launch {
                                     syncResult = trackerSyncManager.syncToTrackers(
-                                        onlyPending = pendingSyncCount > 0,
                                         onProgress = { p, t, title ->
                                             syncProcessed = p
                                             syncTotal = t
@@ -755,7 +757,7 @@ fun MoreScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = dl.request.id,
+                                                text = VideoDownloadHelper.label(dl.request) + if (dl.request.id.endsWith(":caption")) " • Subtitles" else "",
                                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
@@ -765,6 +767,15 @@ fun MoreScreen(
                                                 style = MaterialTheme.shenryuColors.monoStyle,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
+                                        }
+                                        if (dl.state == Download.STATE_COMPLETED && !dl.request.id.endsWith(":caption")) {
+                                            VideoDownloadHelper.session(dl.request)?.let { session ->
+                                                TextButton(onClick = {
+                                                    scope.launch {
+                                                        session.open(context, app.shenryu.feature.player.VideoPlayerActivity::class.java)
+                                                    }
+                                                }) { Text("Play") }
+                                            }
                                         }
                                         if (dl.state != Download.STATE_COMPLETED && dl.state != Download.STATE_REMOVING) {
                                             val isPaused = dl.state == Download.STATE_STOPPED || dl.state == Download.STATE_FAILED
@@ -833,7 +844,7 @@ fun MoreScreen(
     if (pendingPreview != null && pendingArchive != null) {
         val p = pendingPreview!!
         val archive = pendingArchive!!
-        var syncTrackers by remember(p) { mutableStateOf(loggedIn) }
+        var syncTrackers by remember(p) { mutableStateOf(false) }
         var onlyFavorites by remember(p) { mutableStateOf(true) }
         AlertDialog(
             onDismissRequest = {
@@ -869,7 +880,7 @@ fun MoreScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "Sync progress to AniList / MAL",
+                            "Sync verified tracker IDs to connected accounts",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f),
                         )

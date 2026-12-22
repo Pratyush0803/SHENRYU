@@ -223,5 +223,5 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(text: String) {
 
 private fun formatMb(bytes: Long): String {
     val mb = bytes / (1024.0 * 1024.0)
-    return String.format("%.1f MB", mb)
+    return String.format(java.util.Locale.getDefault(), "%.1f MB", mb)
 }

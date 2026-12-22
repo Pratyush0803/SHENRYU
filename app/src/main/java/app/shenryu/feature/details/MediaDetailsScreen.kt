@@ -1,5 +1,7 @@
 package app.shenryu.feature.details
 
+import androidx.core.net.toUri
+
 import android.content.Intent
 import android.net.Uri
 import android.text.Html
@@ -132,7 +134,7 @@ import app.shenryu.core.ui.KenBurnsBanner
 import app.shenryu.core.ui.MediaCompactCard
 import app.shenryu.core.ui.ShenryuImage
 import app.shenryu.core.ui.rememberNotificationPermissionRequester
-import app.shenryu.feature.player.MediaSessionHandoff
+import app.shenryu.feature.player.PlaybackSession
 import app.shenryu.ui.theme.LocalTitleLanguage
 import app.shenryu.ui.theme.shenryuColors
 import org.koin.androidx.compose.koinViewModel
@@ -151,8 +153,8 @@ fun MediaDetailsScreen(
     onOpenAuthor: (Int, String) -> Unit,
     onSearchGenre: (type: String, genre: String) -> Unit,
     onSearchTag: (type: String, tag: String) -> Unit,
-    onPlayEpisode: (Media, Episode, VideoContainer, Video) -> Unit,
-    onReadChapter: (Media, MangaChapter) -> Unit,
+    onPlayEpisode: (PlaybackSession) -> Unit,
+    onReadChapter: (PlaybackSession) -> Unit,
     onOpenNovelUrl: (title: String, url: String) -> Unit,
     onOpenExtensions: (type: String) -> Unit,
     viewModel: MediaDetailsViewModel = koinViewModel(),
@@ -172,6 +174,9 @@ fun MediaDetailsScreen(
     var showSourceSearch by remember { mutableStateOf(false) }
 
     val media = state.media
+    LaunchedEffect(state.error) {
+        if (media != null) state.error?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    }
 
     Scaffold { padding ->
         when {
@@ -362,7 +367,7 @@ fun MediaDetailsScreen(
                                                         modifier = Modifier.size(12.dp),
                                                     )
                                                     Text(
-                                                        text = String.format("%.1f", sc / 10f),
+                                                        text = String.format(androidx.compose.ui.platform.LocalLocale.current.platformLocale, "%.1f", sc / 10f),
                                                         style = MaterialTheme.shenryuColors.monoStyle,
                                                         color = Color(0xFF14120E),
                                                     )
@@ -615,10 +620,7 @@ fun MediaDetailsScreen(
                                     onClickEpisode = viewModel::extractEpisodeStreams,
                                     onClickChapter = { ch ->
                                         val chapList = state.chapters.values.toList()
-                                        MediaSessionHandoff.activeMangaMedia = media
-                                        MediaSessionHandoff.activeChapters = chapList
-                                        MediaSessionHandoff.activeChapterIndex = chapList.indexOfFirst { it.link == ch.link }.coerceAtLeast(0)
-                                        onReadChapter(media, ch)
+                                        onReadChapter(PlaybackSession(media, chapters = chapList, chapterIndex = chapList.indexOfFirst { it.link == ch.link }.coerceAtLeast(0)))
                                     },
                                     onClickNovelShow = viewModel::loadBookDetails,
                                     onToggleSingleItem = viewModel::toggleSingleItemCompleted,
@@ -655,10 +657,7 @@ fun MediaDetailsScreen(
                                     nextEpisode != null -> viewModel.extractEpisodeStreams(nextEpisode)
                                     nextChapter != null -> {
                                         val chapList = state.chapters.values.toList()
-                                        MediaSessionHandoff.activeMangaMedia = media
-                                        MediaSessionHandoff.activeChapters = chapList
-                                        MediaSessionHandoff.activeChapterIndex = chapList.indexOfFirst { it.link == nextChapter.link }.coerceAtLeast(0)
-                                        onReadChapter(media, nextChapter)
+                                        onReadChapter(PlaybackSession(media, chapters = chapList, chapterIndex = chapList.indexOfFirst { it.link == nextChapter.link }.coerceAtLeast(0)))
                                     }
                                 }
                             },
@@ -761,14 +760,13 @@ fun MediaDetailsScreen(
                 isLoading = state.isExtractingVideos,
                 onSelectVideo = { container, video ->
                     val epList = state.episodes.values.toList()
-                    MediaSessionHandoff.activeAnimeMedia = media
-                    MediaSessionHandoff.activeEpisodes = epList
-                    MediaSessionHandoff.activeEpisodeIndex = epList.indexOfFirst { it.number == ep.number }.coerceAtLeast(0)
-                    MediaSessionHandoff.activeContainers = state.extractedServers
-                    MediaSessionHandoff.activeContainerIndex = state.extractedServers.indexOf(container).coerceAtLeast(0)
-                    MediaSessionHandoff.activeVideoIndex = container.videos.indexOf(video).coerceAtLeast(0)
+                    val session = PlaybackSession(
+                        media, epList, epList.indexOf(ep).coerceAtLeast(0), state.extractedServers,
+                        state.extractedServers.indexOf(container).coerceAtLeast(0),
+                        container.videos.indexOf(video).coerceAtLeast(0),
+                    )
                     viewModel.dismissSelector()
-                    onPlayEpisode(media, ep, container, video)
+                    onPlayEpisode(session)
                 },
                 onDismiss = viewModel::dismissSelector,
             )
@@ -861,7 +859,7 @@ private fun MediaInfoTab(
         if (showYtButton && !media.trailer.isNullOrBlank()) {
             item {
                 OutlinedButton(
-                    onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(media.trailer))) },
+                    onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, media.trailer.toUri())) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
@@ -1048,7 +1046,7 @@ private fun MediaContentTab(
                         .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                         .fillMaxWidth(),
                 )
-                ExposedDropdownMenu(
+                androidx.compose.material3.DropdownMenu(
                     expanded = sourceDropdownExpanded,
                     onDismissRequest = { sourceDropdownExpanded = false },
                 ) {
@@ -2166,7 +2164,7 @@ private fun StreamSelectorSheet(
                 servers.forEach { container ->
                     items(container.videos) { video ->
                         val qualityLabel = video.quality?.let { "${it}p" } ?: "Auto / Multi-Quality"
-                        val sizeText = video.size?.let { String.format(" • %.1f MB", it) }.orEmpty()
+                        val sizeText = video.size?.let { String.format(androidx.compose.ui.platform.LocalLocale.current.platformLocale, " • %.1f MB", it) }.orEmpty()
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()

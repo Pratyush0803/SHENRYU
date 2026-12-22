@@ -135,7 +135,22 @@ class LocalLibraryRoomMigrationTest {
 
         // Verify pending tracker sync & last-notified release tracking in Room v2
         store.markPendingTrackerSync(false, -999, true)
+        // A legacy flag with no owner cannot authorize an upload.
+        assertEquals(0, store.countPendingTrackerSync())
+        val dao = db.libraryDao()
+        val id = dao.enqueue(app.shenryu.core.storage.db.TrackerOperation(
+            entryKey = "false:-999", mal = false, owner = 7, payload = "{}",
+        ))
         assertEquals(1, store.countPendingTrackerSync())
+        assertEquals(id, dao.firstSequence("false:-999", false, 7))
+        assertNull(dao.firstSequence("false:-999", false, 8))
+        assertNull(dao.firstSequence("false:-999", true, 7))
+        dao.acknowledge(id)
+        store.addOrUpdateEntry(legacyMedia, progress = 3, status = "CURRENT", merge = true)
+        val merged = store.getEntry(false, -999)!!
+        assertEquals(12, merged.progress)
+        assertTrue("c1" in merged.categoryIds)
+        assertTrue(merged.isFav)
         store.updateLastNotified(false, -999, 14f)
         assertEquals(14f, store.getEntry(false, -999)?.lastNotifiedNumber ?: 0f, 0.001f)
         store.markTrackerSynced(false, -999)

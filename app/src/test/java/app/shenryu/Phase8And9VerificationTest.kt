@@ -76,14 +76,14 @@ class Phase8And9VerificationTest {
     }
 
     @Test
-    fun `AppUpdater falls back to release APK and first APK when universal is missing`() {
+    fun `AppUpdater rejects unknown architecture and unsigned names`() {
         val withoutUniversal = listOf(
             AppUpdater.GithubAsset("app-debug-androidTest.apk", "https://example.com/test.apk"),
             AppUpdater.GithubAsset("app-debug.apk", "https://example.com/debug.apk"),
             AppUpdater.GithubAsset("app-release.apk", "https://example.com/release.apk"),
         )
         assertEquals(
-            "app-release.apk",
+            null,
             AppUpdater.selectApkAsset(withoutUniversal, listOf("arm64-v8a"))?.name,
         )
 
@@ -91,7 +91,7 @@ class Phase8And9VerificationTest {
             AppUpdater.GithubAsset("shenryu-custom.apk", "https://example.com/custom.apk"),
         )
         assertEquals(
-            "shenryu-custom.apk",
+            null,
             AppUpdater.selectApkAsset(onlyOtherApk, emptyList())?.name,
         )
     }

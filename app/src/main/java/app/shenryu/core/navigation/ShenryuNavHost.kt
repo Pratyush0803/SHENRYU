@@ -161,6 +161,7 @@ fun ShenryuNavHost(
 
         composable<ShenryuRoute.MediaDetails> { backStackEntry ->
             val route = backStackEntry.toRoute<ShenryuRoute.MediaDetails>()
+            val sessionScope = rememberCoroutineScope()
             MediaDetailsScreen(
                 mediaId = route.mediaId,
                 isMal = route.isMal,
@@ -184,11 +185,11 @@ fun ShenryuNavHost(
                 onSearchTag = { type, tag ->
                     navController.navigate(ShenryuRoute.Search(type = type, tag = tag))
                 },
-                onPlayEpisode = { _, _, _, _ ->
-                    context.startActivity(Intent(context, VideoPlayerActivity::class.java))
+                onPlayEpisode = { session ->
+                    sessionScope.launch { session.open(context, VideoPlayerActivity::class.java) }
                 },
-                onReadChapter = { _, _ ->
-                    context.startActivity(Intent(context, MangaReaderActivity::class.java))
+                onReadChapter = { session ->
+                    sessionScope.launch { session.open(context, MangaReaderActivity::class.java) }
                 },
                 onOpenNovelUrl = { title, url ->
                     context.startActivity(NovelReaderActivity.createIntent(context, title, url))

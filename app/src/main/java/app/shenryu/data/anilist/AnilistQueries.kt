@@ -74,7 +74,7 @@ class AnilistQueries(
             {Media($filter){id idMal type status chapters episodes nextAiringEpisode{episode}
             meanScore isAdult isFavourite format bannerImage coverImage{large}
             title{english romaji userPreferred}
-            mediaListEntry{progress private score(format:POINT_100) status}}}
+            mediaListEntry{id progress private score(format:POINT_100) status notes repeat}}}
         """.trimIndent()
         val res = client.executeQuery<GraphQlEnvelope<MediaData>>(query, force = true)
         return res?.data?.media?.toDomain()

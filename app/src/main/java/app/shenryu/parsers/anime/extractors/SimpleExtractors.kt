@@ -1,5 +1,7 @@
 package app.shenryu.parsers.anime.extractors
 
+import androidx.core.net.toUri
+
 import android.net.Uri
 import app.shenryu.core.model.FileUrl
 import app.shenryu.core.model.Video
@@ -53,7 +55,7 @@ class AWish(httpClient: HttpClient, override val server: VideoServer) : VideoExt
 
 class DoodStream(httpClient: HttpClient, override val server: VideoServer) : VideoExtractor(httpClient) {
     override suspend fun extract(): VideoContainer {
-        val host = Uri.parse(server.embed.url).host ?: return VideoContainer(server.name)
+        val host = server.embed.url.toUri().host ?: return VideoContainer(server.name)
         val domain = "https://$host"
         val res = httpClient.get(server.embed.url).text
         val hash = res.between("/pass_md5/", "'") ?: return VideoContainer(server.name)

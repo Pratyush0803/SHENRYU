@@ -203,6 +203,7 @@ class BackupRestoreTest {
                 manga = listOf(BackupMangaEntry(source = 1L, url = "/m1", title = "Vagabond")),
                 anime = listOf(BackupAnimeEntry(source = 2L, url = "/a1", title = "Monster")),
             )
+            val ready = java.util.concurrent.CountDownLatch(1)
             var enqueuedPath: String? = null
             var enqueuedOptions: BackupImportOptions? = null
             val coordinator = BackupRestoreCoordinator(
@@ -211,6 +212,7 @@ class BackupRestoreTest {
                 enqueueWork = { path, options ->
                     enqueuedPath = path
                     enqueuedOptions = options
+                    ready.countDown()
                 },
             )
 
@@ -220,6 +222,7 @@ class BackupRestoreTest {
                 options = BackupImportOptions(syncToTrackers = false, onlyFavorites = true),
             )
 
+            assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS))
             assertTrue(coordinator.state.value.isRunning)
             assertEquals(2, coordinator.state.value.progress?.total)
             assertTrue(java.io.File(enqueuedPath!!).exists())

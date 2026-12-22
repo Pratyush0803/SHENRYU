@@ -137,9 +137,7 @@ fun HomeScreen(
         val query = state.searchQuery.trim().lowercase()
         val offlineFiltered = if (uiSettings.downloadedOnly) {
             activeSourceList.filter { media ->
-                val titleLower = media.displayTitle(titleLanguage).lowercase()
-                val mainLower = media.mainName().lowercase()
-                media.id < 0 || state.downloadedKeys.any { it.contains(titleLower) || it.contains(mainLower) }
+                media.isAnime && media.id.toString() in state.downloadedKeys
             }
         } else {
             activeSourceList

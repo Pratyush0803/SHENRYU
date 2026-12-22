@@ -68,10 +68,18 @@ fun ImageSearchScreen(
             isLoading = true
             errorMsg = null
             val bytes = withContext(Dispatchers.IO) {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                try {
+                    context.contentResolver.openInputStream(uri)?.use {
+                        app.shenryu.data.backup.BackupDecoder.readBounded(it, 10 * 1024 * 1024)
+                    }
+                } catch (_: java.io.IOException) {
+                    null
+                } catch (_: SecurityException) {
+                    null
+                }
             }
             if (bytes == null) {
-                errorMsg = "Could not read selected image"
+                errorMsg = "Choose a readable image up to 10 MiB"
                 isLoading = false
                 return@launch
             }
@@ -130,7 +138,7 @@ fun ImageSearchScreen(
                             ?: item.anilist?.title?.romaji
                             ?: item.filename
                             ?: "Unknown"
-                        val similarity = item.similarity?.let { String.format("%.1f%% match", it * 100) }.orEmpty()
+                        val similarity = item.similarity?.let { String.format(androidx.compose.ui.platform.LocalLocale.current.platformLocale, "%.1f%% match", it * 100) }.orEmpty()
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
