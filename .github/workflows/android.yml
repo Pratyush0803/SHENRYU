@@ -149,7 +149,7 @@ jobs:
               echo "$cert_out"
               exit 1
             fi
-            actual=$(printf '%s\n' "$cert_out" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2)}' | tr -d '[:space:]')
+            actual=$(printf '%s\n' "$cert_out" | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}' | tr -d '[:space:]')
             if [ -z "$actual" ] || [ "$actual" != "$expected" ]; then
               echo "::error::Signer digest mismatch for $apk (expected=$expected, actual=${actual:-<empty>})"
               echo "$cert_out"
